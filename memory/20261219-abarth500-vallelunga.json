@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "mode": "offline-physics",
+  "source_version": "0.2.2",
+  "conditions": {
+    "ambient_c": 26.0,
+    "road_c": 34.0,
+    "starting_grip_percent": 100.0,
+    "weather": "4_mid_clear"
+  },
+  "section_statistic": "min speed per lap, descriptive only",
+  "car": "abarth500",
+  "layout": "ks_vallelunga-club_circuit",
+  "tyre": "SM",
+  "laps": [
+    {
+      "lap": 2,
+      "ms": 81268,
+      "pace_used": 0.92,
+      "background": false,
+      "peak_error_m": 0.51,
+      "peak_slip": 0.68
+    },
+    {
+      "lap": 3,
+      "ms": 80164,
+      "pace_used": 0.955,
+      "background": true,
+      "peak_error_m": 0.5,
+      "peak_slip": 0.69
+    },
+    {
+      "lap": 4,
+      "ms": 79124,
+      "pace_used": 0.99,
+      "background": true,
+      "peak_error_m": 0.5,
+      "peak_slip": 0.69
+    },
+    {
+      "lap": 5,
+      "ms": 78159,
+      "pace_used": 1.025,
+      "background": false,
+      "peak_error_m": 0.49,
+      "peak_slip": 0.71
+    }
+  ],
+  "sections": [
+    {
+      "section": 1,
+      "median_min_kmh": 123.08,
+      "range_kmh": [
+        120.3,
+        125.95
+      ]
+    },
+    {
+      "section": 2,
+      "median_min_kmh": 56.45,
+      "range_kmh": [
+        55.02,
+        57.83
+      ]
+    },
+    {
+      "section": 3,
+      "median_min_kmh": 56.48,
+      "range_kmh": [
+        55.03,
+        57.84
+      ]
+    },
+    {
+      "section": 4,
+      "median_min_kmh": 53.19,
+      "range_kmh": [
+        51.79,
+        54.52
+      ]
+    },
+    {
+      "section": 5,
+      "median_min_kmh": 53.62,
+      "range_kmh": [
+        52.2,
+        55.0
+      ]
+    },
+    {
+      "section": 6,
+      "median_min_kmh": 33.88,
+      "range_kmh": [
+        33.03,
+        34.71
+      ]
+    },
+    {
+      "section": 7,
+      "median_min_kmh": 57.89,
+      "range_kmh": [
+        56.49,
+        59.25
+      ]
+    },
+    {
+      "section": 8,
+      "median_min_kmh": 59.62,
+      "range_kmh": [
+        58.17,
+        61.02
+      ]
+    },
+    {
+      "section": 9,
+      "median_min_kmh": 86.22,
+      "range_kmh": [
+        84.5,
+        88.23
+      ]
+    },
+    {
+      "section": 10,
+      "median_min_kmh": 63.36,
+      "range_kmh": [
+        61.78,
+        64.86
+      ]
+    },
+    {
+      "section": 11,
+      "median_min_kmh": 71.33,
+      "range_kmh": [
+        69.7,
+        73.0
+      ]
+    },
+    {
+      "section": 12,
+      "median_min_kmh": 109.78,
+      "range_kmh": [
+        108.69,
+        110.86
+      ]
+    }
+  ],
+  "evidence_sha256": {
+    "aim/telemetry_dump.act": "70748d05b538d218ec7dfe7e79ab337d6d5b697ca8de2edb78eedeee59805b2b",
+    "cfg/race.ini": "efe2b523a537833adfb05cd56a071baa6cb98d959677dcb1707993d525a20855",
+    "logs/custom_shaders_patch.log": "571c45506ab00efb585c1d5e96fb450a9680312563f86d3a6643905cdf36739b",
+    "logs/log.txt": "b7ddfc04f970ebaf9d2a05259098c254e3a76a6e31aa23de1cbb7cb5a3b45717",
+    "out/race_out.json": "12a1d448234cb137a7780625afb6730f10ddccbab97ae27895a508bc2e876385"
+  }
+}

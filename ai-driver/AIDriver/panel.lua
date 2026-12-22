@@ -1,0 +1,399 @@
+-- CSP view only. No car access, learned state, pedal output or session commands.
+local P={}
+local min,max,abs,floor=math.min,math.max,math.abs,math.floor
+local function clamp(x,a,b) return max(a,min(x,b)) end
+local function ink(r,g,b,a) return rgbm(r/255,g/255,b/255,a or 1) end
+local bg=ink(12,19,28,.97)
+local card,track,edge=ink(24,34,47),ink(45,59,75),ink(48,65,79)
+local light,dim=ink(243,247,252),ink(177,195,210)
+local mint,navy=ink(81,233,201),ink(5,36,38)
+local alert,red,blue=ink(255,196,102),ink(255,117,115),ink(127,189,255)
+local font='Microsoft YaHei UI:@System'
+local bold=font..';Weight=Bold'
+local number='Segoe UI:@System;Weight=Bold'
+local function box(x,y,w,h,c,r)
+  if w>0 and h>0 then ui.drawRectFilled(vec2(x,y),vec2(x+w,y+h),c,r or 0) end
+end
+local function text(x,y,w,h,s,px,c,align,face)
+  if not s or w<=1 then return end
+  s=tostring(s)
+  ui.pushDWriteFont(face or font)
+  local size=floor(px+.5)
+  local extent=ui.measureDWriteText(s,size).x
+  if extent>w then size=max(13,floor(size*w/extent)) end
+  ui.dwriteDrawTextClipped(s,size,vec2(x,y),vec2(x+w,y+h),align or -1,0,false,c or light)
+  ui.popDWriteFont()
+end
+local function hit(id,x,y,w,h)
+  ui.setCursor(vec2(x,y))
+  local click=ui.invisibleButton('##ad_'..id,vec2(w,h))
+  return click,ui.itemHovered(),ui.itemActive()
+end
+local function button(id,x,y,w,h,s,px,color,fg)
+  local pressed,hover,down=hit(id,x,y,w,h)
+  box(x,y,w,h,color or card,6)
+  if hover or down then box(x,y,w,h,down and ink(0,0,0,.18) or ink(255,255,255,.09),6) end
+  text(x+4,y,w-8,h,s,px,fg,0,bold)
+  return pressed
+end
+local function toggle(id,x,y,w,h,s,px,on)
+  local pressed,hover=hit(id,x,y,w,h)
+  if hover then box(x,y,w,h,card,5) end
+  local k=h*.50
+  text(x+2,y,w-2.2*k,h,s,px,light)
+  box(x+w-2*k,y+h*.25,k*1.9,k,on and mint or track,k*.5)
+  ui.drawCircleFilled(vec2(x+w-(on and .60 or 1.50)*k,y+h*.5),k*.36,on and navy or dim,24)
+  return pressed
+end
+local function thin(x,y,w) box(x,y,w,1,edge) end
+local function label(x,y,w,h,left,right,size,c)
+  text(x,y,w*.51,h,left,size,dim)
+  text(x+w*.51,y,w*.49,h,right,size,c or light,1,bold)
+end
+
+-- Width controls type size. Short windows lose secondary content to a
+-- child scroll region rather than shrinking all glyphs or hiding takeover.
+function P.layout(width,height,zoom)
+  local wide=width>=604
+  local col=wide and floor(width*.48) or width
+  local scale=clamp(min(col/349,height/460+.12),.91,1.45)
+  local f=clamp(floor(18*scale+.5)+zoom,16,27)
+  local pad=clamp(floor(col*.043),10,23)
+  local top=clamp(floor(height*.085),36,54)
+  local action=max(39,min(floor(height*.11),floor(2.65*f)))
+  local hero=clamp(floor(height*(wide and .26 or .17)),54,6*f)
+  return {wide=wide,col=col,f=f,pad=pad,top=top,action=action,hero=hero}
+end
+
+local modes={{'key','按键切换'},{'seamless','无感交接'},{'training','AI 训练'}}
+local options={{'self','S   自主标定'},{'entry','A   动态入弯'},{'rollout','B   轨迹推演'},{'legacy','P1   速度对照'}}
+local policyNames={self='S   自主标定',entry='A   动态入弯',rollout='B   轨迹推演',legacy='P1   速度对照'}
+local function pedals(v,x,y,w,h,f)
+  local function row(i,title,value,s,c,center)
+    local a,b=x+w*.16,w*.61
+    local rowY=y+i*h
+    text(x,rowY,w*.15,h,title,f-1,dim)
+    box(a,rowY+h*.4,b,h*.20,track,3)
+    if center then
+      box(a+b*.5+min(0,value)*b*.5,rowY+h*.4,abs(value)*b*.5,h*.2,c,2)
+      box(a+b*.5-1,rowY+h*.29,2,h*.42,light)
+    else box(a,rowY+h*.4,value*b,h*.2,c,3) end
+    text(x+w*.78,rowY,w*.22,h,s,f,light,1,number)
+  end
+  row(0,'油门',clamp(v.gas,0,1),('%.0f%%'):format(100*v.gas),mint)
+  row(1,'刹车',clamp(v.brake,0,1),('%.0f%%'):format(100*v.brake),red)
+  row(2,'方向',clamp(v.steer,-1,1),('%+.2f'):format(v.steer),blue,true)
+end
+local function readouts(v,x,y,w,r,f)
+  local function meter(i,name,value,color)
+    local cw=(w-14)/3
+    local left=x+i*(cw+7)
+    text(left,y,cw,r,name..' '..value,f-1,color,0,bold)
+  end
+  meter(0,'油门',('%.0f%%'):format(v.gas*100),mint)
+  meter(1,'刹车',('%.0f%%'):format(v.brake*100),red)
+  meter(2,'方向',('%+.2f'):format(v.steer),blue)
+end
+local function timing(v,x,y,w,h,f)
+  for i=0,1 do
+    local left=x+i*(w+8)*.5
+    local size=(w-8)*.5
+    box(left,y,size,h,card,6)
+    text(left+10,y+2,size-20,h*.4,i==0 and '上一圈' or '最快圈',f-2,dim)
+    text(left+10,y+h*.36,size-18,h*.6,i==0 and v.last or v.best,
+      f*1.40,i==1 and v.best~='--:--.---' and mint or light,-1,number)
+  end
+end
+local function hero(v,x,y,w,h,f)
+  local tall=h>=f*4
+  local hn=tall and h*.69 or h
+  local px=min(f*2.95,hn*.86)
+  text(x,y,w*.40,hn,v.speed,px,light,1,number)
+  text(x+w*.43,y+hn*.13,w*.22,hn*.82,'km/h',f,dim,-1,number)
+  box(x+w*.685,y+hn*.17,1,hn*.66,edge)
+  text(x+w*.71,y,w*.29,hn,v.gear==0 and 'N' or v.gear<0 and 'R' or v.gear,px*.87,mint,0,number)
+  if tall then
+    text(x,y+hn,w,h-hn,v.assists,f-2,dim)
+  end
+end
+local function actions(v,out,x,y,w,h,f)
+  if v.waiting or v.active then
+    local left=floor((w-8)*.56)
+    if v.waiting then
+      if button('start',x,y,left,h,'交还 AI',f,mint,navy) then out.act='toggle' end
+      if button('lock',x+left+8,y,w-left-8,h,'锁定手动',f,track) then out.act='lock' end
+      return
+    end
+    if not v.finishing and not v.reset then
+      local later=v.training and v.after and not v.stopAfter and not v.pit and not v.recovery
+      if button('finish',x,y,left,h,later and '跑完本圈收车' or '收车回房',f,track) then
+        out.act=later and 'toggle' or 'finish'
+      end
+    else
+      text(x,y,left,h,v.reset and '正在救援' or '收车中',f,alert,0)
+    end
+    if button('manual',x+left+8,y,w-left-8,h,v.training and '紧急手动' or '手动接管',f,red,navy) then
+      out.act=v.training and 'manual' or 'toggle'
+    end
+  else
+    local name=v.pending and '取消启动' or v.inPit and '驶出维修区' or '开启 AI 驾驶'
+    if button('start',x,y,w,h,name,f+1,v.pending and track or mint,v.pending and light or navy) then out.act='toggle' end
+  end
+end
+local function input(v,out,x,y,w,h,f)
+  text(x,y,w*.58,h,v.invalid and '请输入 0–999' or '目标圈数',f,v.invalid and red or light)
+  if not v.invalid then text(x+w*.38,y,w*.30,h,'0 不限',f-2,dim,1) end
+  local iw=floor(w*.27)
+  ui.pushFont(ui.Font.Title)
+  ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(8,max(1,floor((h-6-ui.textLineHeight())*.5))))
+  ui.pushStyleVar(ui.StyleVar.FrameRounding,5)
+  ui.pushStyleColor(ui.StyleColor.FrameBg,track)
+  ui.setCursor(vec2(x+w-iw,y+3))
+  ui.setNextItemWidth(iw)
+  out.goal=ui.inputText('##ad_goal',v.goalText)
+  out.editing=ui.itemActive()
+  ui.popStyleColor(1)
+  ui.popStyleVar(2)
+  ui.popFont()
+end
+
+local function drawer(v,out,p,x,y,w,avail,wide)
+  local f=p.f
+  local r=floor(f*2.18)
+  local gap=floor(f*.42)
+  local function section(title,right)
+    text(x,y,w*.56,r*.84,title,f,light,-1,bold)
+    text(x+w*.56,y,w*.44,r*.84,right,f-2,dim,1)
+    y=y+r*.84
+  end
+  local function row(title,value,c)
+    label(x,y,w,r,title,value,f-1,c)
+    y=y+r
+  end
+  local function switch(key,title,value)
+    if toggle(key,x,y,w,r,title,f,value) then out[key]=not value end
+    y=y+r
+  end
+  local function pick(key,title,name)
+    local click,hover=hit(key,x,y,w,r)
+    if hover then box(x,y,w,r,card,5) end
+    text(x+2,y,w*.39,r,title,f,dim)
+    text(x+w*.39,y,w*.61-24,r,name,f,light,1,bold)
+    text(x+w-19,y,17,r,'›',f+7,mint,0,number)
+    if click then out.page=key end
+    y=y+r
+  end
+  local function stopNow()
+    if v.training and not v.finishing and not v.reset and not v.stopAfter and v.active and v.after and not v.pit and not v.recovery then
+      if button('stop',x,y,w,r,'现在收车回房',f,card,alert) then out.act='finish' end
+      y=y+r+gap
+    end
+  end
+  if p.page=='policy' or p.page=='slot' then
+    if p.page=='policy' then
+      section('驾驶策略','S 为默认')
+      for _,pair in ipairs(options) do
+        local id=pair[1]
+        if button('policy_'..id,x,y,w,r,pair[2],f,v.policy==id and mint or card,v.policy==id and navy or light) then
+          out.policy=id out.page='main'
+        end
+        y=y+r+gap
+      end
+      text(x,y,w,r,'A、B 和 P1 保留作对照',f-2,dim) y=y+r
+    else
+      section('调校存档','独立保存')
+      local cw=(w-gap*2)/3
+      for i=1,9 do
+        if button('slot_'..i,x+(i-1)%3*(cw+gap),y,cw,r,tostring(i),f+2,
+            v.slot==i and mint or card,v.slot==i and navy or light) then
+          out.slot=i out.page='main'
+        end
+        if i%3==0 then y=y+r+gap end
+      end
+      text(x,y,w,r,'更换车辆调校时可切换存档',f-2,dim) y=y+r
+    end
+  elseif p.page=='more' then
+    stopNow()
+    section('驾驶选项',v.binding and '切换键  '..v.binding)
+    if not v.active and not v.pending and v.mode=='key' then
+      switch('rebind','修改切换键',v.rebind)
+      if v.rebind then
+        ui.setCursor(vec2(x,y+2))
+        v.bind()
+        y=y+r+8
+      end
+    end
+    if v.observe~=nil and not v.active then switch('observe','下次驾驶记录标定',v.observe) end
+    switch('rescue','卡死时允许重置一次',v.rescue)
+    if v.training and v.active and not v.finishing and not v.stopAfter then
+      switch('after','接管时跑完本圈',v.after)
+    end
+    thin(x,y,w)
+    y=y+gap
+    section('详细数据',policyNames[v.policy])
+    text(x,y,w,r,v.status,f-1,v.active and mint or alert)
+    y=y+r
+    text(x,y,w,r,v.assists,f-1,light)
+    y=y+r
+    row('线路偏差',('%+.2f m'):format(v.error))
+    row('滑移指标',('%.2f'):format(v.slip))
+    if v.limit then row('当前控制',v.limit) end
+    if v.policy=='legacy' then row('预判速度',v.target..' km/h') end
+    if v.policy=='self' then
+      row('调校存档',tostring(v.slot))
+      if v.samples then
+        row('标定样本',tostring(v.samples)..(v.localStore and '  ·  本地' or '  ·  仅本段'))
+        if v.bgFit then
+          row('本段前台 / 后台',('%d / %d'):format(v.fgFit,v.bgFit))
+          row('方向盘样本',tostring(v.wheelFit)..(v.wheelLocal and ' · 本地' or ' · 仅本段'))
+          local cue=({clip='信号饱和',gain='增益已变',pending='积累中',soft='增幅减小',supported='有参照'})[v.wheelStatus]
+          row('力反馈对比',cue or '暂无对比')
+          if v.wheelEstimate then
+            row('本圈最近对比',('%d km/h · %.2f×'):format(v.wheelEstimate.kmh,v.wheelEstimate.ratio))
+          end
+        end
+        row('预测误差',v.samples>0 and ('%.2f m/s²'):format(v.mae) or '等待样本')
+      end
+    else
+      row('基准圈',v.ref)
+      row('规划倍率',v.pace)
+    end
+    if v.path then row('路线候选',v.path) row('规划余量',v.margin) end
+    if v.shadow then text(x,y,w,r,v.shadow,f-2,dim) y=y+r end
+    thin(x,y,w)
+    text(x,y,w,r,'暂停游戏或关闭面板将退出驾驶',f-2,alert)
+    y=y+r
+    text(x,y,w,r,v.policy=='self' and '工程版 · 后台座舱可标定' or '对照策略 · 后台继续驾驶',f-2,dim)
+    y=y+r
+  elseif not v.active and not v.pending then
+    section('接管方式',v.mode=='key' and '切换键  '..v.binding or '离线单车')
+    local bw=(w-8)/3
+    for i,pair in ipairs(modes) do
+      local on=v.mode==pair[1]
+      if button('mode_'..pair[1],x+(i-1)*(bw+4),y,bw,r,pair[2],f-1,
+        on and ink(24,66,68) or card,on and mint or dim) then out.mode=pair[1] end
+    end
+    y=y+r+gap
+    pick('policy','驾驶策略',v.policy=='self' and 'S  自主标定 · 工程' or policyNames[v.policy])
+    if v.policy=='self' then pick('slot','调校存档',('%02d'):format(v.slot)) end
+    thin(x,y,w) y=y+gap
+    if v.training then
+      input(v,out,x,y,w,r+4,f)
+      y=y+r+4
+      if v.policy~='legacy' then switch('freeze','冻结学习',v.freeze) end
+      switch('after','接管时跑完本圈',v.after)
+    elseif not wide then
+      y=y+gap
+      timing(v,x,y,w,3.7*f,f) y=y+3.7*f+gap
+      pedals(v,x,y,w,1.9*f,f) y=y+5.7*f
+    end
+  else
+    if v.training then
+      local title=v.pending and '等待启动' or '训练进度'
+      local total=v.goal>0 and tostring(v.goal) or '不限'
+      text(x,y,w*.48,r,title,f,dim)
+      text(x+w*.48,y,w*.52,r,('%d / %s'):format(v.attempts,total),f+5,light,1,bold)
+      y=y+r+2
+      if v.goal>0 then
+        box(x,y,w,6,track,3)
+        box(x,y,w*clamp(v.attempts/v.goal,0,1),6,mint,3)
+        y=y+10
+      end
+    end
+    label(x,y,w,r,'有效圈  '..tostring(v.valid),v.learning,f-1,v.frozen and alert or mint)
+    y=y+r+2
+    local compact=not wide and avail<14.4*f
+    if compact then
+      readouts(v,x,y,w,r,f)
+      y=y+r+gap
+    end
+    timing(v,x,y,w,3.65*f,f)
+    y=y+3.65*f+gap
+    if not wide and not compact then
+      pedals(v,x,y,w,1.85*f,f) y=y+5.55*f+gap
+    end
+    if wide then
+      if v.samples then
+        thin(x,y,w)
+        row('标定样本',tostring(v.samples)..(v.localStore and '  ·  本地' or '  ·  仅本段'))
+      elseif v.policy~='self' then row('基准圈',v.ref) end
+      stopNow()
+      if not v.pending then
+        label(x,y,w,r,policyNames[v.policy],v.mode=='key' and '切换键  '..v.binding or v.training and 'AI 训练' or '无感交接',f-2)
+        y=y+r
+      end
+    end
+  end
+  ui.setCursor(vec2(x,y))
+  ui.dummy(vec2(1,2))
+end
+
+function P.draw(v,prefs)
+  local out={}
+  local origin=ui.getCursor()
+  local width,height=ui.availableSpaceX(),ui.availableSpaceY()
+  if width<180 or height<120 then return out end
+  local zoom=prefs.zoom or 0
+  local p=P.layout(width,height,zoom)
+  if prefs.running~=v.active or prefs.pending~=v.pending then prefs.page='main' end
+  prefs.running,prefs.pending=v.active,v.pending
+  p.page=prefs.page or 'main'
+  local x,y=origin.x+p.pad,origin.y
+  local f,w=p.f,p.col-2*p.pad
+  box(origin.x,origin.y,width,height,bg,8)
+  local h=p.top
+  local key=min(w*.15,52)
+  local menu=min(w*.24,78)
+  local cut=x+w-menu-2*key-8
+  local hue=v.active and mint or alert
+  ui.drawCircleFilled(vec2(x+5,y+h*.5),4,hue,20)
+  text(x+17,y,cut-x-22,h,v.status,f,hue,-1,bold)
+  local down=button('smaller',cut,y+4,key-2,h-8,'A−',f-1,card,dim)
+  local up=button('larger',cut+key,y+4,key-2,h-8,'A+',f-1,card,light)
+  if down or up then out.zoom=clamp(zoom+(up and 2 or -2),-6,8) end
+  if button('more',x+w-menu,y+4,menu,h-8,p.page=='main' and '更多' or '返回',f-1,card,mint) then
+    out.page=p.page=='main' and 'more' or 'main'
+  end
+  y=y+h+3
+  thin(x,y,w)
+  hero(v,x,y,w,p.hero,f)
+  y=y+p.hero+4
+  actions(v,out,x,y,w,p.action,f)
+  y=y+p.action+p.pad*.63
+  local sx,sy,sw=origin.x,y,width
+  if p.wide then
+    box(origin.x+p.col,origin.y+10,1,height-20,edge)
+    sx,sy,sw=origin.x+p.col+1,origin.y+5,width-p.col-1
+    local remaining=origin.y+height-y-8
+    local r=min(remaining/3,2.1*f)
+    if r<f*1.23 then
+      readouts(v,x,y,w,remaining,f)
+    else
+      pedals(v,x,y,w,r,f) y=y+r*3+6
+      if origin.y+height-y>=f*3.9 then
+        if not v.active and not v.pending then timing(v,x,y,w,3.65*f,f)
+        else
+          thin(x,y,w)
+          label(x,y,w,2*f,'线路偏差',('%+.2f m'):format(v.error),f-1)
+          label(x,y+2*f,w,1.9*f,'滑移指标',('%.2f'):format(v.slip),f-1)
+        end
+      end
+    end
+  else
+    thin(x,y,w)
+    sy=sy+4
+  end
+  local sh=height-(sy-origin.y)-3
+  if sh>20 then
+    ui.setCursor(vec2(sx,sy))
+    local id='##ad_'..p.page..(v.active and '_run' or '_ready')
+    ui.childWindow(id,vec2(sw,sh),false,ui.WindowFlags.ThinScrollbar,function()
+      local a=ui.getCursor()
+      local avail=ui.availableSpaceX()-2*p.pad
+      drawer(v,out,p,a.x+p.pad,a.y,avail,sh,p.wide)
+    end)
+  end
+  prefs.page=out.page or p.page
+  return out
+end
+return P

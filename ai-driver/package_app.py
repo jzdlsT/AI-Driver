@@ -1,0 +1,66 @@
+"""Create or verify the AI驾驶 app package. No overwrites in the game folder."""
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import zipfile
+
+HERE=Path(__file__).resolve().parent
+FILES_031=('manifest.ini','AIDriver.lua','driver.lua','experience.lua','racing_line.lua','speed_plan.lua','pit_exit.lua','gearbox.lua')
+FILES_040=FILES_031+('grip.lua','observer.lua')
+FILES_040P1=FILES_040+('handover.lua','controls.lua')
+FILES_041=FILES_040P1+('dynamics.lua','transfer.lua')
+FILES_042=FILES_041+('pace_search.lua','corridor.lua')
+FILES_043=FILES_042+('response.lua','dashboard.lua')
+FILES_044=FILES_043+('panel.lua',)
+FILES=FILES_044+('steering_response.lua','action_trace.lua')
+AC=Path(r'D:\SteamLibrary\steamapps\common\assettocorsa')
+REL=Path('apps/lua/AIDriver')
+OUT=HERE.parent/'build/ai'
+def package():
+    OUT.mkdir(exist_ok=True,parents=True)
+    manifest=(HERE/'AIDriver/manifest.ini').read_text(encoding='utf-8')
+    version=next(s.split('=',1)[1].strip() for s in manifest.splitlines() if s.startswith('VERSION ='))
+    name=OUT/f'AIDriver-{version}.zip'
+    # A published local archive can be the rollback source for an update.
+    # Preserve its digest even if a Git checkout changed the source timestamps.
+    if not name.exists():
+        with zipfile.ZipFile(name,'x',zipfile.ZIP_DEFLATED) as z:
+            for f in FILES:
+                z.write(HERE/'AIDriver'/f,(REL/f).as_posix())
+    with zipfile.ZipFile(name) as z:
+        assert z.testzip() is None
+        assert sorted(z.namelist())==sorted((REL/f).as_posix() for f in FILES)
+        for f in FILES:
+            if z.read((REL/f).as_posix())!=(HERE/'AIDriver'/f).read_bytes():
+                raise RuntimeError(f'Existing {name} differs. Bump VERSION before packaging.')
+    print(name,sha256(name.read_bytes()).hexdigest())
+    return name
+def check(folder):
+    for f in FILES:
+        if (folder/f).read_bytes()!=(HERE/'AIDriver'/f).read_bytes():
+            raise RuntimeError(f'Different file: {folder/f}')
+    print('Verified all',len(FILES),'files:',folder)
+def install(game):
+    folder=game/REL
+    if not (game/'acs.exe').is_file() or not (game/'extension/internal/lua-sdk/ac_apps/lib.lua').is_file():
+        raise RuntimeError('AC or CSP Lua SDK unavailable')
+    if folder.exists():
+        check(folder)
+        return
+    data={f:(HERE/'AIDriver'/f).read_bytes() for f in FILES}
+    folder.mkdir(exist_ok=False)
+    for f,content in data.items():
+        with (folder/f).open('xb') as file:
+            file.write(content)
+    check(folder)
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action',choices=['package','install','verify'],default='package',nargs='?')
+    action=parser.parse_args().action
+    if action=='package':
+        package()
+    elif action=='install':
+        install(AC)
+    else:
+        check(AC/REL)

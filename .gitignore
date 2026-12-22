@@ -1,0 +1,8 @@
+/build/
+/dist/
+/data/raw/
+__pycache__/
+*.pyc
+.venv/
+*.log
+.env

@@ -1,0 +1,11 @@
+# Local Codex project example only. This file does not grant access.
+# Review and copy to AI-Driver\.codex\config.toml yourself if desired.
+# Create the empty DriverSense folder first if it does not yet exist.
+# If a config already exists, merge its existing tables instead of replacing it.
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+writable_roots = [
+  'D:\SteamLibrary\steamapps\common\assettocorsa\apps\lua\AIDriver',
+  'D:\SteamLibrary\steamapps\common\assettocorsa\apps\lua\DriverSense',
+]

@@ -1,0 +1,93 @@
+"""Switch only between the two verified local releases. Run with AC closed."""
+import argparse
+from hashlib import sha256
+import io
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+from package_app import AC, OUT, REL
+
+FILES=('manifest.ini','AIDriver.lua','driver.lua')
+
+
+RELEASES = {
+    '0.4.5': '51870c1e87b03b2d224ad388bf358b8661bc2b5ba7557a46e411af3a12516e13',
+    '0.4.4': 'cb49959e3be677d6fe7b06fb89773ef6c019e342a762cb2d2f88e50b0b9643c3',
+    '0.4.3': '2f69747da3e0520be9f7d8789e48e0d673f83ca9e23020281ecc88e569182951',
+    '0.4.2': '8ef2116515603af470660f56b6e62c385da8f912a879d7cb7a30a3c91cd3c3fb',
+    '0.4.1': '12ab463a550347a33f6b6468ecba0980f7a248e52b0ca10dbe3475fc055d6536',
+    '0.4.0-p1': 'b1cad6d5160541e0d0fa56b8e3985f7dc6cb001400c89cf4b0682598286bd6a8',
+    '0.4.0': 'b6d9a33b0e134fa5fc8934ece7b3dd859ab0e3f3dc12d8b20220124edc5759f2',
+    '0.3.1': '9e545f98db3975d6bf03b989716948b9084c18d1c6e0cc0c988f80cd62b2e3b3',
+    '0.3.0': '48b7318b11d09bcc3ba37bba7ff97aaef5e76895c465179ebe67fff49eb7909b',
+    '0.2.5': '6fe56c6891f4f844172982a86627ce892c6374d1071e754c6d13eaf36af03f04',
+    '0.2.4': 'f5d13bae6f00502cc549ae7f7e56e5ace7335740a9bcd1ff2f04b47a61d5be8b',
+    '0.2.1': '885726db2f70673fc32625f503b7ade8640dacd9424c8b81075514943133d8e5',
+    '0.2.2': 'b19139de49f7bb4bbc306e0c2c6b3ff38d90b806551d9bc19954d94ec7f2e57f',
+    '0.2.3': '0e7e0b553a7354c66ebf3f837a511119085b78090b59ce6a410751417a355347',
+}
+
+
+def package_files(version, names=FILES):
+    path = OUT / f'AIDriver-{version}.zip'
+    data = path.read_bytes()
+    if sha256(data).hexdigest() != RELEASES[version]:
+        raise ValueError(f'Unexpected archive: {path}')
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {name: z.read((REL/name).as_posix()) for name in names}
+
+
+def require_closed():
+    result = subprocess.check_output(['tasklist.exe', '/FO', 'CSV', '/NH'])
+    if any(line.lower().startswith((b'"acs.exe",', b'"acs_x86.exe",'))
+           for line in result.splitlines()):
+        raise RuntimeError('Close the AC driving session first.')
+
+
+def switch(folder, old, new, dry_run=False):
+    if folder.is_symlink() or any((folder/name).is_symlink() for name in FILES):
+        raise RuntimeError('Unexpected link in app directory')
+    current = {name: (folder/name).read_bytes() for name in FILES}
+    if current == new:
+        print('Already installed and verified.')
+        return
+    if current != old:
+        raise RuntimeError('Unknown or locally modified installation. No changes made.')
+    if dry_run:
+        print('Verified existing app and both archives. No changes made.')
+        return
+    with tempfile.TemporaryDirectory(dir=folder) as staging:
+        changed = []
+        for name in FILES:
+            (Path(staging)/name).write_bytes(new[name])
+            (Path(staging)/(name+'.original')).write_bytes(old[name])
+        try:
+            for name in ('driver.lua', 'AIDriver.lua', 'manifest.ini'):
+                dest = folder/name
+                if dest.read_bytes() != old[name]:
+                    raise RuntimeError(f'Concurrent change: {dest}')
+                (Path(staging)/name).replace(dest)
+                changed.append(name)
+            if any((folder/name).read_bytes() != new[name] for name in FILES):
+                raise RuntimeError('Verification failed')
+        except BaseException:
+            for name in reversed(changed):
+                dest = folder/name
+                if dest.read_bytes() == new[name]:
+                    (Path(staging)/(name+'.original')).replace(dest)
+            raise
+    print('Installed and verified all three files.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rollback', action='store_true')
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    src, dst = ('0.2.2', '0.2.1') if args.rollback else ('0.2.1', '0.2.2')
+    print(f'AI Driver {src} -> {dst}')
+    if not args.check:
+        require_closed()
+    switch(AC/REL, package_files(src), package_files(dst), args.check)

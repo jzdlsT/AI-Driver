@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI驾驶 · AC 实机圈速</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101720;color:#eff5f6;font:15px/1.6 'Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1000px;margin:auto;padding:30px 4vw}
+header{padding-bottom:15px;border-bottom:1px solid #324050}
+header small{letter-spacing:.14em;color:#88e4c1}
+h1{font-size:clamp(26px,4vw,36px);margin:8px 0}
+p,small,label{color:#b4c3d3}
+.stats{display:flex;flex-wrap:wrap;gap:12px 6%;margin:22px 0}
+strong{font:600 clamp(24px,3vw,32px) Consolas,monospace;color:white;display:block}
+button{font:inherit;background:none;color:white;border:1px solid #50627a;padding:7px 12px;border-radius:6px;margin:0 7px 8px 0;cursor:pointer}
+button[aria-pressed=true]{background:#8de5c7;color:#102121;border-color:transparent}
+svg{width:100%;display:block;touch-action:pan-y}svg text{fill:#b6c5d4;font:14px Consolas,monospace}
+output{display:block;min-height:2em;color:#dbe9f4}
+input{width:100%;accent-color:#84edcc}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:16px}
+footer{border-top:1px solid #324050;margin-top:20px;padding-top:16px}
+@media(max-width:650px){main{padding:18px}body{font-size:13px}svg text{font-size:19px}}
+</style>
+<main>
+<header><small>WHU-AC　/　ASSETTO CORSA　·　HOTLAP</small>
+<h1>AI驾驶 · 实机圈速</h1>
+<div id="summary"></div></header>
+<div class="stats" id="stats"></div>
+<nav id="choices" aria-label="选择计时圈"></nav>
+<div class="legend"><span style="color:#8de5c7">车速 km/h</span><span style="color:#9fb0c1">目标车速</span><span style="color:#9bc5ff">方向盘角度 °</span><span style="color:#f9d276">实际油门</span><span style="color:#ff897c">实际刹车</span></div>
+<svg id="graph" viewBox="0 0 900 360" role="img" aria-label="随赛道进度变化的车速、转向、油门和刹车"></svg>
+<output id="point"></output>
+<input id="cursor" type="range" aria-label="测量点" min="0" value="0">
+<footer><small>仅展示 AC 判定有效、零切弯且与应用记录匹配的完整圈。首圈用于建立基准。<span id="source"></span>目标车速每秒采样约一次，油门包含游戏自动补油。最大偏差相对规划路线计算。最高速度取自采样点。</small></footer>
+</main>
+<script>
+const laps=/*DATA*/, el=id=>document.getElementById(id)
+const fastest=laps.reduce((a,b)=>a.ms<b.ms?a:b)
+el('summary').textContent='/*SESSION*/'+'　·　'+laps.length+' 个核验圈　·　最快 '+fastest.time
+el('source').textContent=fastest.actual?'车速、方向盘和踏板取自游戏 20 Hz 遥测。':'车速、方向盘和踏板每秒采样约一次。'
+for(const l of laps) l.signal=l.actual||l.p.map(p=>[p[0],p[1],p[4],p[6],100*p[9],100*p[11]])
+const cursor=el('cursor'), graph=el('graph'), x=s=>54+820*s
+let lap
+function show(){
+ const p=lap.signal[Number(cursor.value)], m=el('mark')
+ m.setAttribute('x1',x(p[0]))
+ m.setAttribute('x2',x(p[0]))
+ el('point').textContent=(p[0]*100).toFixed(1)+'%　'+p[1]+' km/h　'+p[3]+' 挡　方向盘 '+p[2]+'°　油门 '+Math.round(p[4])+'%　刹车 '+Math.round(p[5])+'%'
+}
+function select(l){
+ lap=l
+ el('stats').innerHTML=[['圈速',l.time],['采样最高 km/h',l.peak.toFixed(1)],['最大偏差 m',l.error.toFixed(2)],['最大横向加速度 g',l.lat.toFixed(2)]].map(([a,b])=>'<label>'+a+'<strong>'+b+'</strong></label>').join('')
+ Array.from(el('choices').children).forEach((b,i)=>b.setAttribute('aria-pressed',laps[i]===l))
+ let s=''
+ for(const [y,t] of [[20,180],[80,100],[140,20],[176,'+180'],[205,0],[234,'−180'],[261,'100%'],[326,'0%']]){
+  s+='<path stroke="#354150" d="M54 '+y+' H874"/><text x="46" y="'+(y+5)+'" text-anchor="end">'+t+'</text>'
+ }
+ for(let i=0;i<=4;i++){
+  let z=x(i/4)
+  s+='<path stroke="#293746" d="M'+z+' 20 V326"/><text x="'+z+'" y="350" text-anchor="middle">'+i*25+'%</text>'
+ }
+ for(const [i,y,k,color,series] of [[2,155,.75,'#9fb0c1',l.p],[1,155,.75,'#8de5c7',l.signal],[2,205,29/180,'#9bc5ff',l.signal],[4,326,.65,'#f9d276',l.signal],[5,326,.65,'#ff897c',l.signal]]){
+  const pts=series.map(p=>x(p[0]).toFixed(2)+','+(y-p[i]*k).toFixed(2)).join(' ')
+  s+='<polyline fill="none" stroke="'+color+'" stroke-width="2.0" '+(series===l.p?'stroke-dasharray="5 5"':'')+' points="'+pts+'"/>'
+ }
+ graph.innerHTML=s+'<line id="mark" y1="16" y2="326" stroke="white" opacity=".72"/>'
+ cursor.max=l.signal.length-1
+ cursor.value=l.signal.findIndex(p=>p[1]===l.peak)
+ show()
+}
+for(const l of laps){
+ let b=document.createElement('button')
+ b.textContent='第 '+l.count+' 圈　'+l.time+(l.background?'　全程后台':'')
+ b.onclick=()=>select(l)
+ el('choices').appendChild(b)
+}
+graph.onpointermove=e=>{
+ const box=graph.getBoundingClientRect(), t=((e.clientX-box.left)*900/box.width-54)/820
+ cursor.value=lap.signal.reduce((a,p,i)=>Math.abs(p[0]-t)<Math.abs(lap.signal[a][0]-t)?i:a,0)
+ show()
+}
+cursor.oninput=show
+select(fastest)
+</script></html>

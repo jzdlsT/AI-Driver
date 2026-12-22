@@ -1,0 +1,3 @@
+track,scenario,hz,grip,lap,offline_seconds,peak_kmh,min_margin_m,max_steer_rate,max_gas_rate,max_brake_rate,inside,model_valid,allowed_out
+041-cold-gt,narrow-lock,60,1.00,1,101.244,207.3,0.405,2.200,5.000,3.600,true,true,2
+041-cold-gt,narrow-lock,60,1.00,2,94.949,231.6,0.394,1.138,5.000,3.600,true,true,2

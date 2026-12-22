@@ -1,0 +1,166 @@
+-- Render the real Lua view to a command list without attaching to a game.
+package.path='./AIDriver/?.lua;'..package.path
+local width,height,w,h,origin,cur,click,font,dump,hits,labels,usedWidth,typed
+local function noop() end
+function vec2(x,y) return {x=x,y=y} end
+function rgbm(r,g,b,a) return ('%02x%02x%02x'):format(math.floor(r*255+.5),math.floor(g*255+.5),math.floor(b*255+.5)) end
+local function openFrame(x,y,action,file,newText)
+  width,height,w,h,cur,origin=x,y,x,y,vec2(0,0),vec2(0,0)
+  click,font,hits,labels,typed=action,nil,{},{},newText
+  if file then
+    dump=assert(io.open('../build/ai/ui-'..file..'.tsv','w'))
+    dump:write(x,'\t',y,'\n')
+  end
+end
+local function closeFrame()
+  assert(not font,'unbalanced text stack')
+  if dump then dump:close() dump=nil end
+end
+local function draw(kind,x,y,a,b,color,extra)
+  assert(x>=-.001 and x+a<=w+.01 and a>=0 and b>=0,kind..' overflows '..x..'+'..a..' @'..w)
+  if origin.x==0 and origin.y==0 then assert(y+b<=height+.1,'header overflow') end
+  if dump then
+    dump:write(table.concat({kind,x+origin.x,y+origin.y,a,b,color,extra or ''},'\t'),'\n')
+  end
+end
+ui={Font={Title=1},StyleColor={},StyleVar={},WindowFlags={ThinScrollbar=1},
+  getCursor=function() return cur end,setCursor=function(v) cur=v end,
+  availableSpaceX=function() return w-cur.x end, availableSpaceY=function() return h-cur.y end,
+  pushDWriteFont=function(name) assert(not font) font=name end,popDWriteFont=function() font=nil end,
+  measureDWriteText=function(s,size)
+    local n=0
+    for _,c in utf8.codes(s) do n=n+(c>255 and 1 or c==32 and .31 or .59) end
+    return vec2(n*size,size*1.25)
+  end,
+  dwriteDrawTextClipped=function(s,size,a,b,align,vertical,wrap,c)
+    assert(font and size>=13) labels[s]=true
+    draw('text',a.x,a.y,b.x-a.x,b.y-a.y,c,table.concat({size,align,font,s},'\t'))
+  end,
+  drawRectFilled=function(a,b,c,r) draw('rect',a.x,a.y,b.x-a.x,b.y-a.y,c,r) end,
+  drawCircleFilled=function(a,r,c) draw('dot',a.x-r,a.y-r,2*r,2*r,c) end,
+  invisibleButton=function(id,size)
+    assert(not hits[id],id)
+    local x,y=origin.x+cur.x,origin.y+cur.y
+    assert(cur.x>=0 and cur.x+size.x<=w+.001 and size.y>=24,id)
+    for k,v in pairs(hits) do
+      assert(x>=v.right-.01 or x+size.x<=v.left+.01 or y>=v.bottom-.01 or y+size.y<=v.top+.01,k..' overlaps '..id)
+    end
+    hits[id]={left=x,right=x+size.x,top=y,bottom=y+size.y}
+    return id=='##ad_'..tostring(click)
+  end,
+  childWindow=function(id,size,border,flags,body)
+    local before=cur
+    assert(before.x+size.x<=width+.01 and before.y+size.y<=height+.01)
+    origin,w,h,cur=before,size.x,size.y,vec2(0,0)
+    body()
+    origin,w,h,cur=vec2(0,0),width,height,before
+  end,
+  inputText=function(id,t)
+    draw('rect',cur.x,cur.y,usedWidth,33,'2d3b4b',5)
+    draw('text',cur.x+6,cur.y,usedWidth-10,33,'f3f7fc','19\t-1\tSegoe UI;Weight=Bold\t'..t)
+    return typed or t
+  end,
+  setNextItemWidth=function(v) usedWidth=v end,textLineHeight=function() return 22 end,
+  itemActive=noop,itemHovered=noop,dummy=noop,pushFont=noop,popFont=noop,
+  pushStyleVar=noop,popStyleVar=noop,pushStyleColor=noop,popStyleColor=noop}
+local panel=require('./panel')
+local v={active=false,pending=false,waiting=false,training=true,mode='training',policy='self',slot=1,
+  goal=15,goalText='15',freeze=false,after=true,attempts=8,valid=8,learning='标定中',
+  inPit=true,status='手动驾驶',binding='J',speed='0',gear=0,gas=0,brake=0,steer=0,
+  last='--:--.---',best='--:--.---',assists='MT     TC  3/12     ABS  3/8',
+  error=.03,slip=.27,observe=true,rescue=true,path='3',margin='0.45 m',ref='2:09.265',pace='1.040'}
+local function frame(x,y,z,page,action,file)
+  openFrame(x,y,action,file)
+  local ans=panel.draw(v,{zoom=z,page=page,running=v.active,pending=v.pending})
+  closeFrame()
+  local button=assert(hits[v.active and '##ad_manual' or '##ad_start'])
+  assert(button.bottom<=height and button.top>=0)
+  return ans
+end
+local function grid()
+  for _,sz in ipairs({{276,238},{300,370},{344,490},{366,518},{520,700},{603,340},{604,238},{604,340},{720,390},{970,520}}) do
+    for _,z in ipairs({-6,0,8}) do
+      for _,page in ipairs({'main','more','slot','policy'}) do frame(sz[1],sz[2],z,page) end
+    end
+  end
+end
+grid()
+frame(362,516,0,'main',nil,'ready')
+assert(frame(362,516,0,'main','mode_key').mode=='key')
+assert(frame(362,516,0,'slot','slot_9').slot==9)
+assert(frame(362,516,0,'policy','policy_rollout').policy=='rollout')
+assert(frame(362,516,0,'main','larger').zoom==2)
+assert(frame(362,516,0,'main','freeze').freeze==true)
+assert(frame(362,516,0,'main','start').act=='toggle')
+v.active,v.inPit,v.status,v.samples,v.mae,v.localStore=true,false,'AI 驾驶中',824,.52,true
+v.speed,v.gear,v.gas,v.steer,v.last,v.best='148',3,.84,-.18,'2:08.456','2:07.093'
+grid()
+frame(362,516,0,'main',nil,'run')
+frame(730,382,0,'main',nil,'wide')
+frame(304,345,0,'main',nil,'mini')
+frame(455,626,2,'main',nil,'large')
+assert(frame(276,238,8,'main','manual').act=='manual')
+assert(frame(362,516,0,'more','stop').act=='finish')
+assert(frame(730,382,0,'main','finish').act=='toggle')
+v.finishing=true
+assert(frame(276,238,8,'more','manual').act=='manual' and not hits['##ad_finish'])
+print('240 size, state and zoom combinations passed')
+
+-- Exercise the real UI adapter, authority transitions and persisted settings.
+local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,isWindowForeground=true,
+  isLive=true,roadGrip=1,rainWetness=0,rainIntensity=0,roadTemperature=34}
+local car={physicsAvailable=true,gear=1,gas=0,brake=0,wheelsOutside=0,splinePosition=0,
+  speedMs=0,speedKmh=0,steer=0,lapCount=0,autoShift=true,autoClutch=true}
+car.wheels={[0]={},[1]={},[2]={},[3]={}}
+local saved,logs={},{}
+ac={getSim=function() return game end,getCar=function() return car end,SessionType={Hotlap=4,Practice=1},
+  onRelease=noop,onCarJumped=noop,onSessionStart=noop,log=function(msg) logs[#logs+1]=msg end,
+  getCarID=function() return 'abarth500' end,getTrackFullID=function() return 'fixture' end,
+  getTyresName=function() return 'M' end,hasTrackSpline=function() return true end,
+  trackProgressToWorldCoordinate=function(s) return {x=100*math.cos(s*math.pi*2),z=100*math.sin(s*math.pi*2)} end,
+  getTrackAISplineSides=function() return {x=6,y=6} end,overrideCarControls=function() return {} end,
+  storage=function(layout,key)
+    if layout.mode then layout.mode='training' layout.goal=15 layout.finishLap=true end
+    saved[key]=saved[key] or layout
+    return saved[key]
+  end}
+ui.button=function() error('unexpected classic view') end
+script={}
+dofile('AIDriver/AIDriver.lua')
+local function interact(id,value)
+  openFrame(362,516,id,nil,value)
+  script.windowMain()
+  closeFrame()
+  assert(not table.concat(logs,' '):find('display fallback'),table.concat(logs,' '))
+end
+interact(nil,'12')
+assert(labels['冻结学习'] and saved['driver040p1:preferences:'].goal==12)
+interact('larger')
+assert(saved['driver044:display:'].zoom==2)
+interact('start')
+interact()
+assert(labels['紧急手动'] and labels['跑完本圈收车'],table.concat(logs,' '))
+assert(table.concat(logs,' '):find('policy=self trainingGoal=12',1,true))
+interact('finish')
+interact()
+assert(labels['本圈过线后收车'] and labels['紧急手动'])
+interact('manual')
+interact()
+assert(labels['手动接管'] and labels['冻结学习'])
+print('UI adapter training, zoom, lap finish and emergency handover passed')
+
+interact(nil,'1000')
+interact('start')
+assert(labels['请输入 0–999'])
+interact(nil,'0')
+assert(saved['driver040p1:preferences:'].goal==0)
+interact('mode_key')
+interact('more')
+interact()
+assert(labels['修改切换键'])
+interact('more')
+interact('start')
+interact('manual')
+interact()
+assert(labels['手动驾驶'] and labels['接管方式'])
+print('Invalid input, unlimited laps, key mode and manual handover passed')
