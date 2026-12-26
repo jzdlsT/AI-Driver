@@ -1,0 +1,231 @@
+-- S experiments are engineering-only. They cannot populate the instrument
+-- model, the pace profile, or a human-input-only driver. No simulator API.
+local E=require('./interval')
+local Z=require('./trial_zones')
+local C=require('./corner_response')
+local R=require('./response')
+local T={}
+local max,min,abs=math.max,math.min,math.abs
+local function limit(x,lo,hi) return max(lo,min(x,hi)) end
+local tolerances={speed=1.4,offset=.55,heading=.055,drift=.30,resolution=.035}
+local steps={corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
+local function log(t,fmt,...) t.log(fmt:format(...)) end
+
+-- A stored hint is only an invitation to repeat a trial, never permission
+-- to promote a driver. Do not resume an unfinished bracket in another stint.
+function T.new(length,context,logger,store)
+  local t={length=length,context=context,log=logger,store=store,round=0,
+    history={},rows={},zones={},faults=0,stage='标定',clock=nil}
+  if store and type(store.hints)=='string' then
+    for key,step,visits in store.hints:gmatch('([a-z]+%-%d+%-%d+),([^,;]+),(%d+);') do
+      local kind=key:match('^%a+')
+      local v=tonumber(step)
+      if steps[kind] and v and abs(v)>0 and abs(v)<=steps[kind]*4 then
+        t.history[key]={step=v,visits=min(999,tonumber(visits)),wins=0}
+      end
+    end
+  end
+  return t
+end
+
+local function save(t)
+  if not t.store then return end
+  local parts={}
+  for key,h in pairs(t.history) do
+    parts[#parts+1]=('%s,%.8g,%d;'):format(key,h.step,h.visits)
+  end
+  table.sort(parts)
+  if #parts<=512 then t.store.hints=table.concat(parts) end
+end
+
+local function learn(t,z,decision)
+  local h=t.history[z.key]
+  if decision=='unknown' then return end
+  h.visits=h.visits+1
+  if decision=='retest' then
+    h.wins=h.wins+1
+    if h.wins>=2 then
+      -- Probe farther on the next comparison, still versus the original.
+      if z.kind=='corner' and t.corner then C.confirm(t.corner,z) end
+      h.step=h.step*1.25
+      h.wins=0
+    end
+  elseif decision=='failed' or decision=='slower' then
+    h.step=h.step*.5
+    h.wins=0
+    if z.kind=='up' then h.step=-h.step end
+  elseif decision=='unresolved' then
+    h.wins=0
+    h.step=h.step*1.2
+  end
+  local scale=steps[z.kind]
+  h.step=limit(abs(h.step),scale/32,scale*4)*(h.step<0 and -1 or 1)
+  if z.kind=='down' then h.step=1 end
+  log(t,'update site=%s decision=%s next=%.5f repeat=%d',z.key,decision,h.step,h.wins)
+end
+
+local function result(t,z)
+  local r
+  for j=1,3 do
+    local a,c,b=z.passes[1][j],z.passes[2][j],z.passes[3][j]
+    r=E.compare(a,c,b,tolerances)
+    log(t,'score round=%d site=%s span=%.1f ref1=%.4f trial=%.4f ref2=%.4f gain=%s decision=%s reason=%s',
+      t.round,z.key,a.span,a.seconds or -1,c.seconds or -1,b.seconds or -1,
+      r.gain and ('%.4f'):format(r.gain) or 'NA',r.decision,r.reason or '-')
+    if r.reason~='extend-window' then break end
+  end
+  learn(t,z,r.decision)
+end
+
+-- A local guard changes that comparison. Other non-overlapping trials still
+-- have to match their own measured entry and exit states.
+function T.invalidate(t,at)
+  for _,z in ipairs(t.zones) do
+    local x=(at-z.start)%t.length
+    if z.phase<=3 and (x<z.total+100 or x>t.length-60) then
+      if t.active==z then t.active=nil end
+      if z.phase==2 and z.used then learn(t,z,'failed') end
+      z.cancelled,z.phase,z.frames=true,4,nil
+      log(t,'cancel round=%d site=%s reason=local-guard loss=NA',t.round,z.key)
+    end
+  end
+end
+
+function T.abort(t,why)
+  if not t or t.disabled then return end
+  local severe=why=='rescue' or why=='spin' or why=='invalid-lap'
+  for _,z in ipairs(t.zones) do
+    -- A fault after a finished window invalidates its comparison without
+    -- blaming a distant action for an unrelated mistake.
+    if z.phase==2 and z.used and severe then learn(t,z,'failed') end
+    log(t,'cancel round=%d site=%s phase=%d touched=%s reason=%s loss=NA',
+      t.round,z.key,z.phase,tostring(z.used==true),why)
+  end
+  if severe then t.faults=t.faults+1 end
+  if severe and #t.zones>0 then save(t) end
+  t.active,t.model,t.zones,t.rows,t.ready,t.prev=nil,nil,{},{},false,nil
+  t.stage='重采'
+  if t.faults>=2 then
+    t.cooldown=2
+    t.stage='稳定复核'
+  end
+  if why=='profile' or why=='finish' or why=='takeover' then
+    t.disabled=true
+    t.stage='基线'
+  end
+  log(t,'interrupt reason=%s failures=%d disabled=%s',why,t.faults,tostring(t.disabled))
+end
+
+-- Use the same response model in all three passes. Live instrument sampling
+-- continues in parallel. Only the next bracket sees its updated estimates.
+local function schedule(t,model)
+  t.round=t.round+1
+  t.zones=Z.pick(t.rows,t.length,t.round,t.history)
+  if #t.zones==0 then log(t,'discovery empty') return end
+  t.model=assert(R.decode(R.encode(model)))
+  for _,z in ipairs(t.zones) do
+    local h=t.history[z.key] or {step=steps[z.kind],wins=0,visits=0}
+    t.history[z.key]=h
+    z.phase,z.step,z.passes=1,h.step,{}
+    log(t,'zone round=%d site=%s start=%.2f span=%.2f extra=%.2f at=%.2f step=%.5f',
+      t.round,z.key,z.start,z.span,z.pad,z.at,z.step)
+  end
+  t.stage='参考'
+end
+
+-- Official validity is known only after crossing. No result is applied until
+-- the covering lap (including a wrapped tail) has been accepted.
+function T.cross(t,model,valid,remaining)
+  if t.disabled then return end
+  if t.corner then C.cross(t.corner,valid) end
+  if t.cooldown then
+    t.cooldown=valid and t.cooldown-1 or 2
+    if t.cooldown>0 then return end
+    t.faults,t.cooldown,t.stage=0,nil,'重采'
+    log(t,'resume after two clean laps')
+  end
+  if not t.ready then
+    t.ready,t.rows,t.prev=true,{},nil
+    return
+  end
+  if not valid then T.abort(t,'invalid-lap') return end
+  local done=#t.zones>0
+  for _,z in ipairs(t.zones) do
+    if z.phase<=3 then done=false end
+  end
+  if done then
+    for _,z in ipairs(t.zones) do if not z.cancelled then result(t,z) end end
+    t.faults=0
+    save(t)
+    t.model,t.zones=nil,{}
+  end
+  if #t.zones==0 and (not remaining or remaining>=3) then schedule(t,model) end
+  t.rows={}
+  if remaining==0 then T.abort(t,'finish') end
+end
+
+local function finishPass(t,z)
+  local pass={context=t.context..'/'..t.round..'/'..z.key,
+    action=z.phase==2 and 'trial' or 'reference',frames=z.frames,outcome='ok'}
+  if z.phase==2 and not z.used then pass.outcome='inactive' end
+  local measured={}
+  for k=1,3 do
+    local gate={length=z.length,start=z.start,span=z.span+z.pad*(k-1)/2,
+      maxGap=z.maxGap,maxRate=z.maxRate}
+    measured[k]=E.measure(gate,pass)
+  end
+  if z.phase==2 and z.kind=='up' then
+    log(t,'shift site=%s threshold=%s delta=%s spread=%s',z.key,tostring(z.threshold),tostring(z.delta),tostring(z.noise))
+  end
+  z.passes[z.phase]=measured
+  log(t,'pass round=%d site=%s phase=%d frames=%d seconds=%.4f reason=%s changed=%s',
+    t.round,z.key,z.phase,#z.frames,measured[1].seconds or -1,measured[1].reason or '-',tostring(z.used==true))
+  z.frames,z.used,z.phase,t.active=nil,nil,z.phase+1,nil
+end
+
+-- Samples include both requested and actual pedals. A frame before each
+-- gate is retained for interpolation. Never synthesize an absent heading.
+function T.frame(t,f)
+  if t.disabled or not t.ready then return end
+  local p=t.prev
+  if p then
+    local dt=f.time-p.time
+    if dt>.20 or dt<0 then T.abort(t,'clock-gap') return end
+    if dt<.05-1e-6 then return end
+    local ds=(f.distance-p.distance+t.length/2)%t.length-t.length/2
+    if ds<0 or ds>180*dt then T.abort(t,'discontinuity') return end
+    for _,z in ipairs(t.zones) do
+      if z.phase<=3 then
+        if not z.frames and ds>0 and (z.start-p.distance)%t.length<=ds then
+          z.frames,z.travel={p},-((z.start-p.distance)%t.length)
+          t.active=z
+          t.stage=({'参考','试探','复核'})[z.phase]
+        end
+        if z.frames then
+          z.frames[#z.frames+1]=f
+          z.travel=z.travel+ds
+          log(t,'F %d %s %d %.4f %.3f %.2f %.3f %.4f %d %.0f %.3f %.3f %.3f %.3f %.3f %s %s',
+            t.round,z.key,z.phase,f.time,f.distance,f.speed,f.offset,f.heading,f.gear,f.rpm,
+            f.steer,f.gas,f.brake,f.observedGas,f.observedBrake,f.limit,f.filter)
+          if z.travel>=z.total then finishPass(t,z) end
+        end
+      end
+    end
+  end
+  if #t.rows>=12000 then T.abort(t,'overflow') return end
+  t.rows[#t.rows+1]=f
+  t.prev=f
+end
+
+-- A trial acts only inside its own window. All physical guards run afterwards.
+function T.prepare(t,d,c)
+  d.probe=nil
+  local z=t.active
+  if not z or z.phase~=2 or t.disabled or not t.ready then return end
+  local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
+  local duration=({corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
+  if x< -min(z.lead*.75,z.speed*(z.kind=='corner' and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end
+  z.x=x
+  d.probe=z
+end
+return T

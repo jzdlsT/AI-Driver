@@ -249,7 +249,14 @@ local function run(hz,mu,lag,steering,variant,offset,speed,angle)
     local available=gt and min(10.5,470000/(1310*max(1,v))) or min(4.5,100000/(1100*max(1,v)))
     local requested=available*gas*(t<shiftTime and 0 or 1)-brake*(variant=='high-gain' and 19 or gt and 13 or 10.8)
     local resistance=.17+.00038*v*v
+    -- Optional validation plants. Never pass these coefficients to the driver.
     local force=9.5*mu
+    if plant050 then
+      force=force*plant050.grip+plant050.aero*v*v
+      local rev=car.rpm/car.rpmLimiter
+      local pull=plant050.drive*(1-plant050.fade*max(0,(rev-.77)/.23)^2)
+      requested=available*pull*gas*(t<shiftTime and 0 or 1)-brake*plant050.brake
+    end
     local ax=clamp(requested,-force,force*.65)
     local limit=sqrt(max(.001,force*force-ax*ax))
     local ay=v*v*math.tan(steering*rudder)/((narrow and 2.67 or gt and 2.75 or 2.30)*(1+(decay or (gt and .0003 or .00048))*v*v))

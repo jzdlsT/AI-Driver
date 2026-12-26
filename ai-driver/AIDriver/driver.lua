@@ -355,7 +355,7 @@ function D.step(d,c,dt)
   if t.policy=='self' then
     local kmh=floor(c.v*3.6+.5)
     thrust,stopping,d.overrun,d.trustGas,d.trustBrake,d.trustCoast,d.driveSD,d.brakeSD=
-      Response.predict(t.dash.model,kmh,c.gear or 0,d.steer,cfg.thrust,cfg.braking)
+      Response.predict(d.trials and d.trials.model or t.dash.model,kmh,c.gear or 0,d.steer,cfg.thrust,cfg.braking)
   else
     if cfg and not t.freeze then speed.observe(d,c,dt,cfg) end
     thrust,stopping=speed.forces(cfg or {},c.v,c.gear)

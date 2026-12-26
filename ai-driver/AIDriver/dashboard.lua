@@ -5,7 +5,7 @@ local F=require('./steering_response')
 local B={}
 function B.profile(car,track,compound,wet,auto,tc,abs,slot)
   if not compound or compound=='' or wet==nil then return end
-  return table.concat({'lab045',car,track,compound,wet and 'wet' or 'dry',
+  return table.concat({'lab050',car,track,compound,wet and 'wet' or 'dry',
     auto and 'at' or 'mt',tc or -1,abs or -1,slot,''},':')
 end
 
@@ -25,6 +25,7 @@ local function get(storage,key,codec,legacy)
 end
 function B.open(key,storage,gain)
   local legacy=key and key:match('^lab045:') and key:gsub('^lab045:','lab043:')
+  if key and key:match('^lab050:') then legacy=key:gsub('^lab050:','lab045:') end
   local store,m=get(storage,key,R,legacy)
   local wheel,ffb
   if key and type(gain)=='number' and gain>0 and gain<100 then

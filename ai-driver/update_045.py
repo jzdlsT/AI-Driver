@@ -1,6 +1,6 @@
 """Upgrade only the verified 0.4.4 plugin. Never modify AC driving settings."""
 import argparse
-from package_app import AC, FILES_044, FILES
+from package_app import AC, FILES_044, FILES_045 as FILES
 from update_030 import upgrade
 
 

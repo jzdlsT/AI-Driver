@@ -1,5 +1,7 @@
 -- Distance-domain longitudinal control. SI units. No AC, UI, or speed-plan lookup.
 local M={}
+local Actions=require('./trial_actions')
+local Corner=require('./corner_response')
 local T=require('./transfer')
 local min,max,abs,sqrt=math.min,math.max,math.abs,math.sqrt
 local function clamp(x,a,b) return min(b,max(a,x)) end
@@ -58,6 +60,14 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     -- Do not multiply the same gain into an already faster trial.
     if base then
       q.cap=base/max(.0001,a.turn-aero)
+      if d.corner and a.turn>.0005 then
+        local gain,probeStep=Corner.factor(d.corner,c.s*t.length+s,sqrt(q.cap),d.probe)
+        if probeStep and q.cap*gain<c.v*c.v*1.5 then
+          d.probe.used=true
+          d.probe.applied=min(d.probe.applied or probeStep,probeStep)
+        end
+        q.cap=q.cap*gain
+      end
     else
       local pace=t.pace or d.pace
       local gain=not d.mixed and a.learned and pace>=.92 and max(1,.92*a.learned/pace) or 1
@@ -92,6 +102,7 @@ end
 local function entry(d,c,n,k,power,brake,loss,engine)
   local v=c.v
   local delay=.21+.22*d.gas+.14*max(0,1-d.brake*1.5)
+  delay=Actions.preview(d.probe,delay)
   local travel=v*delay+1.5
   local residual=(power*d.gas*.5-d.stopping*d.brake-loss-engine*(1-d.gas))*delay
   local future=max(0,v+residual)
@@ -248,6 +259,11 @@ function M.step(d,c,dt,i,u)
   local fn=t.policy=='rollout' and rollout or entry
   local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine)
   d.rawGas,d.rawBrake,d.utilization,d.horizonTurn=g,b,utilization,ahead.turn
+  if d.probe then
+    local original=g
+    g,b=Actions.pedals(d.probe,d,c,g,b,reserve,brake)
+    if g>original then power=max(power,g*d.thrust) end
+  end
   d.filter='none'
   -- Merge adjacent braking requests. An isolated weak demand first gets
   -- a short lift. A late entry, strong demand or pit restriction bypasses it.

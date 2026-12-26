@@ -1,5 +1,6 @@
 -- Sequential requests for a manual gearbox. No simulator dependencies.
 local G={}
+local Actions=require('./trial_actions')
 -- Learn from observed response, never assume an earlier request is better.
 -- Downshift transient RPM (including blip) can exceed the steady-state ratio.
 local min,max,abs=math.min,math.max,math.abs
@@ -104,6 +105,7 @@ function G.step(d,c,dt)
     local now,nextGear=box.power[key],box.power[key+100]
     if now and nextGear and min(now.n,nextGear.n)>=3 and nextGear.a>now.a*1.10+.15 then up=.92 end
   end
+  if d.probe then up=Actions.up(d.probe,d,c,up) end
   if g<(c.count or 1) and r>=up*c.limiter and c.gas>.22 and c.brake<.02
     and c.spin<.12 and c.v>4 then dir=1
   elseif g>1 and r<c.limiter*(c.brake>.06 and .73 or .54) then
@@ -112,6 +114,8 @@ function G.step(d,c,dt)
     local safe=lower and lower>0 and c.v*3.6<safeRatio*lower
     if safe or ((not lower or lower<=0) and r<.40*c.limiter and c.v<6) then dir=-1 end
   end
+  if dir<0 and Actions.hold(d.probe,c) then dir=0 end
+  if dir>0 and d.probe then d.probe.shifted=true end
   if dir~=0 then
     if d.lastTarget~=g+dir then d.missed=0 end
     d.lastTarget=g+dir

@@ -11,6 +11,17 @@ local Dynamics=require('./dynamics')
 local Search=require('./pace_search')
 local Dash=require('./dashboard')
 local Trace=require('./action_trace')
+local Trials=require('./trials')
+local Corner=require('./corner_response')
+local function trialLog(s) ac.log('AD50 '..s) end
+local function experiment(d,fn,...)
+  if not d.trials or d.trials.disabled then return end
+  local ok,why=pcall(fn,d.trials,...)
+  if not ok then
+    d.probe,d.trials=nil,nil
+    trialLog('disabled '..tostring(why))
+  end
+end
 local freeze=false
 local slot=1
 local hand=H.new()
@@ -231,6 +242,7 @@ local function release(reason)
     input.gearDown=false
     input=nil
   end
+  if state then experiment(state,Trials.abort,state.finishing and 'finish' or 'takeover') end
   if state and state.trace then pcall(Trace.flush,state.trace,traceLog) end
   if state and state.t.dash and not state.t.freeze then pcall(Dash.save,state.t.dash) end
   status=reason
@@ -346,6 +358,14 @@ local function start(fromPit,resuming)
   if policy~='legacy' and policy~='self' then track.vehicle.box=track.vehicle.box or {power={},down={}} end
   state=D.new(track,pace)
   if track.dash then state.trace=Trace.new(ac.storage,journal and journal.id) end
+  if track.dash and profile and hand.mode=='training' and not fixed then
+    local id=profile..':'..tostring(track.line.id)
+    local ok,storage=pcall(ac.storage,{hints=''},'trial050:'..id)
+    state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
+    state.corner=Corner.new(track.length,trialLog)
+    state.trials.corner=state.corner
+    trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
+  end
   state.goal,state.attempts,state.validStart=hand.mode=='training' and goal or 0,0,valid
   event(('policy=%s trainingGoal=%d'):format(policy,state.goal))
   event('adaptation '..(fixed and 'frozen' or track.dash and 'dashboard' or track.search and 'search' or 'standard'))
@@ -496,6 +516,17 @@ local function instrument(d,c)
   end
 end
 
+local function trialFrame(tests,d,c)
+  local t=d.t
+  local a,b=t.p[d.index],t.p[(d.index+1)%t.n]
+  local dx,dz=b.x-a.x,b.z-a.z
+  local heading=(math.atan2 or math.atan)(dx*c.fz-dz*c.fx,dx*c.fx+dz*c.fz)
+  Trials.frame(tests,{distance=c.s%1*t.length,time=d.time,heading=heading,
+    offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
+    gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
+    observedBrake=c.actualBrake,limit=d.limit or '-',filter=d.filter or '-'})
+end
+
 local function tick(dt)
   if state.finishing and car.isInPit and car.speedMs<.05 then release('Parked in pits') return end
   local reason=available()
@@ -628,9 +659,30 @@ local function tick(dt)
       d.condition=math.max(.90,d.condition-.08*dt)
     else d.condition=math.min(ceiling,d.condition+.012*dt) end
   end
+  d.probe=nil
+  if d.trials and not d.trials.disabled then
+    local t=d.trials
+    local gap=dt>.20 or (c.clock and t.clock and (c.clock<t.clock or c.clock-t.clock>200))
+    t.clock=c.clock
+    local stop=(d.finishing or d.stopAfter) and 'finish' or d.mixed and 'profile'
+      or d.shiftFault and 'gearbox' or c.override and 'takeover'
+      or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
+    if stop and (t.ready or stop=='finish' or stop=='profile' or stop=='takeover') then experiment(d,Trials.abort,stop)
+    elseif t.ready and not d.recovery and not d.dirty then experiment(d,Trials.prepare,d,c) end
+  end
   if d.pit then
     d.gas,d.brake,d.time=0,.55,d.time+dt
   else D.step(d,c,dt) end
+  if d.corner and not d.mixed and not d.finishing and not d.pit and not d.stopAfter and not d.changed and not c.override then
+    local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
+    if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
+    elseif changed and not d.recovery and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length) end
+  elseif d.mixed or d.changed then d.corner=nil end
+  if d.trials and d.trials.ready and not d.trials.disabled then
+    local failed=d.recovery and 'rescue' or d.gap and 'clock-gap' or
+      (car.isLapValid==false and car.lapCount==d.lap) and 'invalid-lap'
+    if failed then d.probe=nil experiment(d,Trials.abort,failed) end
+  end
   if d.gap then
     event(('reacquired dt=%.3f metres=%.1f verified=%s'):format(d.gap.seconds,d.gap.metres,tostring(d.gap.verified)))
     d.gap=nil
@@ -756,6 +808,9 @@ local function tick(dt)
     if alpha>=1 then d.resumeTime=nil end
   end
   if track.dash then instrument(d,c) end
+  if d.trials and d.trials.ready and not d.trials.disabled then
+    experiment(d,trialFrame,d,c)
+  end
   if car.gas>.05 then d.hasGas=true end
   if d.time>1.5 and input.gas>.35 and car.gas<.02 and not d.shift then
     d.failTime=d.failTime+dt
@@ -775,6 +830,10 @@ local function tick(dt)
       event(('training attempt=%d goal=%d'):format(d.attempts,d.goal))
     end
     local ok=complete and not d.dirty and car.isLastLapValid and car.previousLapTimeMs>0 and d.hasGas
+    if d.trials then
+      experiment(d,Trials.cross,track.dash.model,ok and not d.mixed and not d.shiftFault,
+        d.goal>0 and d.goal-d.attempts or nil)
+    end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
       car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.dirty==true)))
     if ok then
@@ -1098,6 +1157,7 @@ local function responsive()
         b.reason=='camera' and '请切座舱' or b.reason=='clock' and '等待时钟' or '采样暂停'
     end
   end
+  if d and d.trials and not frozen and not d.trials.disabled then learning=d.trials.stage end
   local ref=M.baseline(memory)
   local line=track and track.line
   local vm={active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
@@ -1159,4 +1219,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.4.5')
+log('Ready 0.5.0')

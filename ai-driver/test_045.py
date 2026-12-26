@@ -27,7 +27,7 @@ local function trial(mode)
     ac.getTyresName=function() return 'M' end
     ac.storage=function(layout,k)
       if layout.mode then layout.mode='training' layout.goal=runs-1 end
-      if k:find('^lab045:') and not k:find(':wheel:') then key=k end
+      if k:find('^lab050:') and not k:find(':wheel:') then key=k end
       saved[k]=saved[k] or layout
       return saved[k]
     end

@@ -4,7 +4,9 @@ A modular AI racing driver designed to learn from human-accessible sensory input
 
 **Development status** · The current offline prototype still uses simulator telemetry for navigation and safety checks. Training and racing with only information available to human drivers remains a research goal.
 
-0.4.5 已完成[法拉利赞德沃特 50 圈实测](reports/019-法拉利复盘与立项.md)。下一阶段按[0.5.0 工作计划](docs/0.5.0-主动驾驶策略学习.md)推进。见[第 017 期后台标定](reports/017-后台标定与驾驶诊断.md)、[第 016 期选挡复盘](reports/016-选挡与走线复盘.md)、[第 015 期响应式面板](reports/015-响应式面板.md)与[第 014 期自主标定](reports/014-自主标定与离线验证.md)。见[工作台账](工作台账.md)、[学习边界与版本计划](docs/学习边界与版本计划.md)和[第 013 期实测](reports/013-赞德沃特实测与训练起步.md)。本文的竞技模式与面板的 A/B 踏板方案分属不同维度。
+0.5.0 离线单车工程测试包已完成本地打包，新增分车区间试探与重复失误修正。[第 021 期](reports/021-分车试探与重复失误.md)列出使用方式、合成环道结果和待测项目。尚未验证游戏内收益。仓库不含本机游戏资源、日志或更新所需的历史 ZIP。
+
+0.4.5 已完成[法拉利赞德沃特 50 圈实测](reports/019-法拉利复盘与立项.md)。按[0.5.0 工作计划](docs/0.5.0-主动驾驶策略学习.md)推进。见[第 017 期后台标定](reports/017-后台标定与驾驶诊断.md)、[第 016 期选挡复盘](reports/016-选挡与走线复盘.md)、[第 015 期响应式面板](reports/015-响应式面板.md)与[第 014 期自主标定](reports/014-自主标定与离线验证.md)。见[工作台账](工作台账.md)、[学习边界与版本计划](docs/学习边界与版本计划.md)和[第 013 期实测](reports/013-赞德沃特实测与训练起步.md)。本文的竞技模式与面板的 A/B 踏板方案分属不同维度。
 
 独立电竞车手项目，首个验证平台为 Assetto Corsa。以 B 模式研发驾驶能力，以 C 模式评估人机公平对抗，A 模式用于公开遥测条件下的对照。
 
