@@ -4,7 +4,9 @@ A modular AI racing driver designed to learn from human-accessible sensory input
 
 **Development status** · The current offline prototype still uses simulator telemetry for navigation and safety checks. Training and racing with only information available to human drivers remains a research goal.
 
-0.5.0 离线单车工程测试包已完成本地打包，新增分车区间试探与重复失误修正。[第 021 期](reports/021-分车试探与重复失误.md)列出使用方式、合成环道结果和待测项目。[第 022 期](reports/022-换车长测与走线对照.md)记录游戏内测试与局限，尚未验证等预算提速。[0.5.1 计划](docs/0.5.1-车辆能力与走线.md)已进入离线走线评价原型阶段。仓库不含本机游戏资源、日志或更新所需的历史 ZIP。
+0.5.1 离线单车开发包已完成本地打包。新增分车走线评价、局部横移试验、收车与回归控制。合成测试中新版训练快于冻结，仍慢于 0.5.0 训练，尚待游戏验证。见[第 023 期开发日志](reports/023-分车走线与安全回归.md)和[0.5.1 验收清单](docs/0.5.1-车辆能力与走线.md)。
+
+0.5.0 离线单车工程测试包已完成本地打包，新增分车区间试探与重复失误修正。[第 021 期](reports/021-分车试探与重复失误.md)列出使用方式、合成环道结果和待测项目。[第 022 期](reports/022-换车长测与走线对照.md)记录游戏内测试与局限，尚未验证等预算提速。仓库不含本机游戏资源、日志或更新所需的历史 ZIP。
 
 0.4.5 已完成[法拉利赞德沃特 50 圈实测](reports/019-法拉利复盘与立项.md)。按[0.5.0 工作计划](docs/0.5.0-主动驾驶策略学习.md)推进。见[第 017 期后台标定](reports/017-后台标定与驾驶诊断.md)、[第 016 期选挡复盘](reports/016-选挡与走线复盘.md)、[第 015 期响应式面板](reports/015-响应式面板.md)与[第 014 期自主标定](reports/014-自主标定与离线验证.md)。见[工作台账](工作台账.md)、[学习边界与版本计划](docs/学习边界与版本计划.md)和[第 013 期实测](reports/013-赞德沃特实测与训练起步.md)。本文的竞技模式与面板的 A/B 踏板方案分属不同维度。
 

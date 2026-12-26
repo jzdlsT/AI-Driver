@@ -52,9 +52,10 @@ function P.up(z,d,c,normal)
     if delta and abs(delta)>spread then step=delta>0 and abs(step) or -abs(step) end
     z.delta,z.noise=delta,spread
     -- Never move a test beyond the limiter guard.
-    z.threshold=min(.985,normal-step)
+    z.threshold=max(.80,min(.985,normal-step))
   end
-  if c.rpm>=min(z.threshold,normal)*c.limiter and c.gas>.22 and c.brake<.02
+  if c.rpm>=min(z.threshold,normal)*c.limiter and c.rpm<max(z.threshold,normal)*c.limiter
+      and c.gas>.22 and c.brake<.02
       and c.spin<.12 and c.v>4 then z.used=true end
   return z.threshold
 end

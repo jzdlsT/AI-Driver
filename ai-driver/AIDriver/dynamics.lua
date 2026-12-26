@@ -1,6 +1,7 @@
 -- Distance-domain longitudinal control. SI units. No AC, UI, or speed-plan lookup.
 local M={}
 local Actions=require('./trial_actions')
+local Capability=require('./capability')
 local Corner=require('./corner_response')
 local T=require('./transfer')
 local min,max,abs,sqrt=math.min,math.max,math.abs,math.sqrt
@@ -60,6 +61,10 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     -- Do not multiply the same gain into an already faster trial.
     if base then
       q.cap=base/max(.0001,a.turn-aero)
+      if t.vehicle.envelope and a.turn>.0005 then
+        local lateral=Capability.get(t.vehicle.envelope,sqrt(q.cap))
+        q.cap=q.cap*lateral/(t.vehicle.lateral*1.17)
+      end
       if d.corner and a.turn>.0005 then
         local gain,probeStep=Corner.factor(d.corner,c.s*t.length+s,sqrt(q.cap),d.probe)
         if probeStep and q.cap*gain<c.v*c.v*1.5 then
@@ -125,6 +130,9 @@ local function entry(d,c,n,k,power,brake,loss,engine)
     -- change back as an immediate lift while substantial work remains.
     local correction=max(-.32*need,extra)
     local force=clamp(need+.55*correction,0,brake)
+    if d.responseError and strong and d.committed and not d.locked then
+      force=clamp(force+d.responseError*min(1,need/3),0,brake)
+    end
     if not strong then force=min(brake,extra) end
     if force>1 then return 0,force/d.stopping,spare,q end
   end
@@ -208,15 +216,44 @@ function M.refresh(t)
   return matches
 end
 
+-- Within a single brake application compare the change of indicated speed
+-- with the work already requested. No fitted state or cross-lap updates.
+local function follow(d,c,dt)
+  if d.brake<.18 or d.locked or dt>.12 or c.v<7 or c.assisted or c.override then
+    d.pressureWindow,d.responseError=nil,nil
+    return
+  end
+  local v=math.floor(c.v*3.6+.5)/3.6
+  local w=d.pressureWindow
+  if not w then
+    d.pressureWindow={v=v,t=0,work=0}
+    return
+  end
+  w.t=w.t+dt
+  w.work=w.work+dt*(d.brake*d.stopping+d.overrun)
+  if w.t>=.35 then
+    local err=(w.work-(w.v-v))/w.t
+    local noise=.28/w.t
+    local observed=max(0,err-noise*.5)
+    d.responseError=min(.28*d.stopping,(d.responseError or 0)*.42+observed*.68)
+    w.v,w.t,w.work=v,0,0
+  end
+end
 function M.step(d,c,dt,i,u)
   local t=d.t
   if not t.p[i].turn then M.prepare(t) end
   local factor=clamp(c.grip,.35,1)*(d.condition or 1)^2
   local base,aero,ay,ax,stopFactor
   if t.policy=='self' then
+    follow(d,c,dt)
     base=(t.vehicle.lateral or 6.2)*1.17*factor
     aero=(t.vehicle.aeroPrior or 0)*factor
     ay=base+aero*c.v*c.v
+    if t.vehicle.envelope then ay=Capability.get(t.vehicle.envelope,c.v)*factor end
+    if d.corner then
+      -- A conservative approach does not remove actual braking capacity.
+      ay=ay*max(1,Corner.factor(d.corner,c.s*t.length,c.v,d.probe))
+    end
     -- Allow uncertainty in measured stopping gain. As evidence grows
     -- the prior yields to observations, including below-prior performance.
     -- The indicated deceleration already includes surface grip. Correct
@@ -224,7 +261,9 @@ function M.step(d,c,dt,i,u)
     local surface=clamp(c.grip,.35,1)
     local support=(d.changed or c.out~=0) and 0 or d.trustBrake
     stopFactor=(surface+(1-surface)*support)*(d.condition or 1)^2
-    ax=max(1,d.stopping*(.74+.08*d.trustBrake)-d.trustBrake*d.brakeSD)*stopFactor
+    -- Unobserved brake gain is especially uncertain in a new car. Reserve
+    -- distance before turn-in, not a permanent pedal cap.
+    ax=max(1,d.stopping*Capability.reserve(t.vehicle.envelope,c.v,support)-d.trustBrake*d.brakeSD)*stopFactor
   else
     ay=(t.vehicle.lateral or 6.2)*1.17*(t.pace or d.pace)*factor
     ax=min(8.35,d.stopping*.76)*factor
@@ -308,6 +347,13 @@ function M.step(d,c,dt,i,u)
   if error>1.6 or d.slip>1.12 then
     g=g*clamp(1-.48*max(0,error-1.6)-1.3*max(0,d.slip-1.12),c.v<6 and .36 or 0,1)
     why='tracking'
+  end
+  if d.corner then
+    local h=d.corner.cells[math.floor(c.s%1*t.length/5)]
+    if h and h.action=='traction' and g>0 and h.lap~=d.lap and c.spin>.035 then
+      g=g/(1+12*h.loss*c.spin)
+      why='traction'
+    end
   end
   if c.pit then
     g,b,why=min(g,max(0,(12-c.v)*.4)),max(b,clamp((c.v-12)*.3,0,.8)),'pit'

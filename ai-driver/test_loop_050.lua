@@ -1,6 +1,12 @@
 -- Self-contained, no game files or stored telemetry. Run from ai-driver.
 local pi=math.pi
-local r,straight=63,380
+local suite=arg and arg[1]=='compare'
+local tight=suite and arg[2]=='tight'
+local r,straight=tight and 38 or 63,tight and 210 or 380
+if suite then
+  if arg[3]=='low' then plant050={drive=.68,brake=9,grip=.83,aero=0,fade=.26}
+  else plant050={drive=1.28,brake=15,grip=1.06,aero=.0016,fade=.08} end
+end
 length=2*(straight+pi*r)
 points={}
 slug='synthetic-stadium'
@@ -23,7 +29,8 @@ gt,manual,trainingHz,trainingSteer=true,true,30,.483
 trainingVariant='wide-lock'
 local function test(freeze)
   local first,saved,frames,scores,faults=true,{},0,0,0
-  runs=freeze and 3 or 15
+  runs=suite and (tonumber(arg[6]) or 11) or freeze and 3 or 15
+  local timed,guards,failures={},0,0
   function trainingTest(ac,ui,car,sim)
     sim.rainWetness,sim.rainIntensity,sim.roadTemperature=0,0,34
     car.tractionControlMode,car.absMode,car.ffbMultiplier=3,3,1
@@ -40,8 +47,13 @@ local function test(freeze)
     ui.inputText=function(_,s) return s end
     local sink=ac.log
     ac.log=function(msg)
+      local ms=msg:match('CROSS count=%d+ valid=true ACms=(%d+)')
+      if ms then timed[#timed+1]=tonumber(ms) end
+      if arg and arg[5]=='trace' and (msg:find('^AD50 guard ') or msg:find('^AIDriver | RUN') or msg:find('brake start')) then print(msg) end
+      if msg:find('^AD50 guard ') then guards=guards+1 end
+      if msg:find('shift timeout') or msg:find('journal unavailable') then failures=failures+1 end
       if msg:find('^AD50 F ') then frames=frames+1 end
-      if msg:find('^AD50 score ') then scores=scores+1 print(msg) end
+      if msg:find('^AD50 score ') then scores=scores+1 if not suite or arg[5]=='scores' then print(msg) end end
       if msg:find('^AD50 disabled') or msg:find('^AIDriver error') then
         faults=faults+1 print(msg)
       end
@@ -54,9 +66,16 @@ local function test(freeze)
   end
   dofile('benchmark.lua')
   print('stadium',freeze and 'fixed' or 'self',trainingResult,frames,scores,faults)
+  if suite then
+    local sum=0
+    for _,ms in ipairs(timed) do sum=sum+ms end
+    print('RESULT',arg[2],arg[3],arg[4],#timed,sum/math.max(1,#timed),guards,failures,scores,faults)
+    assert(#timed==runs-1 and failures==0 and faults==0 and trainingResult)
+    if freeze then assert(frames==0 and scores==0) end
+    return
+  end
   assert(faults==0 and trainingResult)
   if freeze then assert(frames==0 and scores==0)
   else assert(frames>0 and scores>0) end
 end
-test(false)
-test(true)
+if suite then test(arg[4]=='fixed') else test(false) test(true) end

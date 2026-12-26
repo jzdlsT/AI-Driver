@@ -1,6 +1,7 @@
 -- Sequential requests for a manual gearbox. No simulator dependencies.
 local G={}
 local Actions=require('./trial_actions')
+local Local=require('./local_policy')
 -- Learn from observed response, never assume an earlier request is better.
 -- Downshift transient RPM (including blip) can exceed the steady-state ratio.
 local min,max,abs=math.min,math.max,math.abs
@@ -66,13 +67,16 @@ function G.step(d,c,dt)
     else clutch=math.min(1,.23+c.v*.16+math.min(.22,(r or 0)/14000)) end
   end
   d.engaged=clutch
-  if c.override then d.shift=nil return 0,clutch end
+  if c.override then d.shift,d.engaging=nil,nil return 0,clutch end
   d.coastingNeutral=g==0 and c.v>4 and (d.coastingNeutral or 0)+dt or 0
   if d.coastingNeutral>1.4 then d.shiftAbort,d.shiftFault=true,true end
   if d.shift then
     local s=d.shift
     s.age=s.age+dt
     if g==s.target or (g>0 and g~=s.from) then
+      if g==s.target and s.target>s.from then
+        d.engaging={gear=g,age=0,matched=0,prior=s.rev}
+      end
       d.shift,d.cooldown,d.missed,d.blocked=nil,.20,0,nil
       return 0,clutch
     end
@@ -89,6 +93,18 @@ function G.step(d,c,dt)
       if d.missed>=6 then d.shiftAbort=true end
     end
   end
+  -- Gear indication can change before the clutch closes. Require the new
+  -- ratio to settle before treating high RPM as a second shift opportunity.
+  local e=d.engaging
+  if e and e.gear==g and c.limiter and c.limiter>0 and r then
+    e.age=e.age+dt
+    local expected=c.currentKmh and c.currentKmh>0 and 3.6*c.v/c.currentKmh
+    local ratio=r/c.limiter
+    local aligned=expected and math.abs(expected-ratio)<.065
+      or not expected and e.prior and ratio<e.prior-.045
+    e.matched=aligned and e.matched+min(.04,dt) or 0
+    if e.matched>=.05 or e.age>.65 then d.engaging=nil end
+  else d.engaging=nil end
   d.cooldown=math.max(0,(d.cooldown or 0)-dt)
   if d.blocked and d.blocked~=g then d.blocked,d.missed=nil,0 end
   if d.cooldown<=0 then d.blocked=nil end
@@ -105,21 +121,34 @@ function G.step(d,c,dt)
     local now,nextGear=box.power[key],box.power[key+100]
     if now and nextGear and min(now.n,nextGear.n)>=3 and nextGear.a>now.a*1.10+.15 then up=.92 end
   end
-  if d.probe then up=Actions.up(d.probe,d,c,up) end
-  if g<(c.count or 1) and r>=up*c.limiter and c.gas>.22 and c.brake<.02
+  local learned=Local.gear(d,c)
+  if learned and learned.kind=='up' then up=learned.threshold end
+  if d.probe and not d.engaging then up=Actions.up(d.probe,d,c,up) end
+  local fall=c.brake>.06 and .73 or .54
+  local rotate=d.probe and d.probe.kind=='rotate' and d.probe.gear==g and d.probe
+    or learned and learned.kind=='rotate' and learned
+  local delayed=d.corner and c.s and d.corner.cells[math.floor(c.s%1*d.corner.length/5)]
+  if delayed and delayed.action=='down' then fall=fall-min(.10,delayed.loss) end
+  local threshold=fall
+  if rotate and c.brake>.06 and abs(d.steer or 0)>.025 and abs(d.beta or 0)<.045 then
+    threshold=min(.82,fall+rotate.step)
+  end
+  if not d.engaging and g<(c.count or 1) and r>=up*c.limiter and c.gas>.22 and c.brake<.02
     and c.spin<.12 and c.v>4 then dir=1
-  elseif g>1 and r<c.limiter*(c.brake>.06 and .73 or .54) then
+  elseif g>1 and r<c.limiter*threshold then
     local lower=c.lowerKmh
     if c.v>8 and ((c.rearLock or 0)>.10 or (c.lockSlip or 0)>.20 or c.spin>.15) then return 0,clutch end
     local safe=lower and lower>0 and c.v*3.6<safeRatio*lower
     if safe or ((not lower or lower<=0) and r<.40*c.limiter and c.v<6) then dir=-1 end
   end
-  if dir<0 and Actions.hold(d.probe,c) then dir=0 end
+  if dir<0 and (Actions.hold(d.probe,c) or
+    learned and learned.kind=='down' and r>=.34*c.limiter and c.v>=6) then dir=0 end
+  if dir<0 and rotate and rotate==d.probe and r>=c.limiter*fall then rotate.used=true end
   if dir>0 and d.probe then d.probe.shifted=true end
   if dir~=0 then
     if d.lastTarget~=g+dir then d.missed=0 end
     d.lastTarget=g+dir
-    d.shift={age=0,from=g,target=g+dir,direct=(d.missed or 0)>=2}
+    d.shift={age=0,rev=r/c.limiter,from=g,target=g+dir,direct=(d.missed or 0)>=2}
     if dir<0 and c.lowerKmh and c.lowerKmh>0 then d.shift.ratio=c.v*3.6/c.lowerKmh end
     if c.hPattern then clutch=0 end
   end

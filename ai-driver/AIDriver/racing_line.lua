@@ -1,6 +1,7 @@
 -- Closed-circuit planner. Coordinates and clearances are metres. No game API.
 -- A cross-section is [reference - left * normal, reference + right * normal].
 local R={}
+local Capability=require('./capability')
 local min,max,abs,sqrt=math.min,math.max,math.abs,math.sqrt
 local function clamp(v,a,b) return min(b,max(a,v)) end
 
@@ -18,7 +19,15 @@ local function corridor(raw,n,car)
     local bend=abs((p.x-u.x)*(v.z-p.z)-(p.z-u.z)*(v.x-p.x))
     local k=8*bend/max(.01,chord^3)
     local sweep=.5*(car.halfLength or 2.3)^2*k
-    local buffer=half+min(reserve+min(.4,sweep),(p.l+p.r)*.5-half-.05)
+    local pad=reserve
+    if car.envelope then
+      -- Unknown limits never imply extra paved width. Use the supplied
+      -- corridor, leave more room in sharp bends and under uncertainty.
+      local uncertainty=.26/sqrt(1+car.envelope.n/100)
+      local geometric=.18+uncertainty+min(.28,k*6)
+      pad=car.knownEdges and max(reserve*.65,geometric) or max(reserve,geometric)
+    end
+    local buffer=half+min(pad+min(.4,sweep),(p.l+p.r)*.5-half-.05)
     assert(buffer>=half+.1,'Not enough width for vehicle')
     local dx,dz=b.x-a.x,b.z-a.z
     local norm=sqrt(dx*dx+dz*dz)
@@ -166,8 +175,22 @@ local function choose(t,raw,measure,plan)
   local gates=corridor(raw,n,car)
   local best,stats
   local count=0
-  for _,weight in ipairs({0,.25,1.2}) do
-    local p=solve(gates,n,weight)
+  local options=car.envelope and {0,.25,1.2,-1,-2} or {0,.25,1.2}
+  local smooth
+  for _,weight in ipairs(options) do
+    local p
+    if weight<0 then
+      -- Shift the offset profile in either direction, respecting every
+      -- cross-section. These are early/late proposals, never forced lines.
+      p={}
+      local shift=weight==-1 and 4 or -4
+      for i=0,n-1 do
+        local g=gates[i]
+        p[i]={y=g.y}
+        move(p[i],g,.5*(smooth[i].offset+smooth[(i+shift)%n].offset))
+      end
+    else p=solve(gates,n,weight) end
+    if weight==0 then smooth=p end
     local links=0
     if measure(p,n) then links=linkStraights(p,gates,n) end
     local margin,peak,delta=math.huge,0,0
@@ -185,7 +208,7 @@ local function choose(t,raw,measure,plan)
       delta=delta+abs(a.offset)
     end
     if valid and measure(p,n) then
-      local seconds=score({n=n,p=p,vehicle=car},.92,plan)
+      local seconds=car.envelope and Capability.score(p,n,car) or score({n=n,p=p,vehicle=car},.92,plan)
       count=count+1
       if not stats or seconds<stats.time then
         best=p

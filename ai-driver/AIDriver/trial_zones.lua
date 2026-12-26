@@ -24,7 +24,7 @@ end
 local function overlaps(a,b,L)
   return (a.start-b.start)%L<b.total+12 or (b.start-a.start)%L<a.total+12
 end
-local order={'build','corner','up','gas','light','down','point','release','joint','peak'}
+local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak'}
 function Z.pick(rows,L,round,history)
   local sites,chosen={},{}
   local priority={}
@@ -36,11 +36,12 @@ function Z.pick(rows,L,round,history)
     last[kind]=f.time
     local run,pad=tail(rows,i,L)
     if not run then return end
-    local lead=kind=='corner' and max(65,f.speed*4) or max(34,f.speed*1.4)
+    local lead=(kind=='corner' or kind=='line') and max(65,f.speed*4) or max(34,f.speed*1.4)
     local span=lead+run
     if span+pad>=L*.9 then return end
     local key=kind..'-'..gear..'-'..math.floor(f.distance/40+.5)
     local h=history[key]
+    if h and h.adopted then return end
     local rank=priority[kind]*10-quality
     if h and h.wins==1 then rank=rank-100 end
     if h then rank=rank+min(7,h.visits) end
@@ -64,6 +65,11 @@ function Z.pick(rows,L,round,history)
       if steer>.025 and steer>abs(p.steer) and steer>=abs(rows[i+1].steer)
           and f.speed>12 and f.gas<.95 then
         offer(i,'corner',math.floor(f.speed/10),min(6,f.speed/10))
+        if f.left and f.right and max(-f.left,f.right)>.15 then
+          local sign=f.steer>0 and 1 or -1
+          if f.shock or (sign==1 and f.right<.12 or sign==-1 and -f.left<.12) then sign=-sign end
+          offer(i,'line',sign==1 and 1 or 2,min(5,steer*15))
+        end
       end
       if f.gas<.965 and p.gas>=.965 and f.brake<.01 then
         local low,braking=f.gas,false
@@ -76,7 +82,10 @@ function Z.pick(rows,L,round,history)
       end
       if p.gear>0 and f.gear~=p.gear then
         if f.gear==p.gear+1 then offer(i,'up',p.gear,1)
-        elseif f.gear==p.gear-1 then offer(i,'down',p.gear,4/p.gear) end
+        elseif f.gear==p.gear-1 then
+          offer(i,'down',p.gear,4/p.gear)
+          if abs(f.steer)>.025 and f.brake>.06 then offer(i,'rotate',p.gear,4/p.gear) end
+        end
       end
     end
   end

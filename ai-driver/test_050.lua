@@ -18,7 +18,7 @@ local m=C.new(1000,noop)
 for lap=1,2 do
   d.lap=lap
   for i=1,12 do d.time=d.time+.04 C.observe(m,d,c,.04) end
-  if lap==1 then near(C.factor(m,450,20),1) end
+  if lap==1 then assert(C.factor(m,450,20)<1) end
   d.time=d.time+4
 end
 assert(C.factor(m,450,20)<1)
@@ -29,8 +29,10 @@ near(C.factor(m,450,20,probe),protected)
 C.cross(m,true) C.cross(m,false) C.cross(m,true)
 near(C.factor(m,450,20,probe),protected)
 C.cross(m,true)
+local relaxed=C.factor(m,450,20)
+assert(relaxed>protected)
 local eased,applied=C.factor(m,450,20,probe)
-near(eased,protected+.04)
+near(eased,relaxed+.04)
 probe.applied=applied
 C.confirm(m,probe)
 near(C.factor(m,450,20),eased)
@@ -149,6 +151,9 @@ local function stint(disrupt)
     end
   end
   assert(#scores==1 and session.disabled,table.concat(scores))
+  local resumed=T.new(1000,'example',function() end,store)
+  assert(resumed.round==1 and #resumed.zones==0)
+  for _,h in pairs(resumed.history) do assert(h.wins==0 and not h.adopted) end
   if disrupt then
     assert(scores[1]:find('decision=unknown reason=entry'),scores[1])
   else

@@ -13,7 +13,16 @@ local Dash=require('./dashboard')
 local Trace=require('./action_trace')
 local Trials=require('./trials')
 local Corner=require('./corner_response')
-local function trialLog(s) ac.log('AD50 '..s) end
+local Archive=require('./stint_log')
+local Capability=require('./capability')
+local archive
+local function diagnostic(fn,...)
+  if archive and not pcall(fn,archive,...) then archive=nil end
+end
+local function trialLog(s)
+  diagnostic(Archive.note,s)
+  ac.log('AD50 '..s)
+end
 local function experiment(d,fn,...)
   if not d.trials or d.trials.disabled then return end
   local ok,why=pcall(fn,d.trials,...)
@@ -88,6 +97,7 @@ local function appendEvent(msg)
   end
 end
 local function record(msg)
+  diagnostic(Archive.note,msg)
   if journal and not pcall(appendEvent,msg) then
     journal=nil
     ac.log('AIDriver journal unavailable')
@@ -248,6 +258,8 @@ local function release(reason)
   status=reason
   if shadow then pcall(Observer.close,shadow,reason) shadow=nil end
   log(reason)
+  diagnostic(Archive.flush,reason)
+  archive=nil
   state=nil
 end
 local function yieldCar(reason,intent)
@@ -331,17 +343,24 @@ local function start(fromPit,resuming)
   local fixed=freeze and hand.mode=='training' and policy~='legacy'
   if not track or policy=='self' or hand.mode=='training' or track.search or track.freeze or track.policy~=policy or (track.bankKey and track.bankKey~=transferKey()) or track.carID~=carID or track.layout~=layout or
     math.abs(track.length-sim.trackLengthM)>.5 or profile~=key() then
+    local cfg=vehicle(carID)
+    local dash
+    if policy=='self' then
+      dash=Dash.open(labKey(),ac.storage,car.ffbMultiplier)
+      cfg.envelope=Capability.build(dash,cfg,within(car.gearCount,1,12,6))
+      cfg.knownEdges=type(sim.allowedTyresOut)=='number' and sim.allowedTyresOut>=0
+    end
     track=D.build(sim.trackLengthM,function(s)
       local p=ac.trackProgressToWorldCoordinate(s)
       local side=ac.getTrackAISplineSides(s)
       return p.x,p.z,side and side.x or 0,side and side.y or 0,p.y
-    end,vehicle(carID))
+    end,cfg)
     track.carID,track.layout,track.policy=carID,layout,policy
     best,last,valid=0,0,0
     pace,memory,store,profile=.92,nil,nil,nil
     if policy=='self' then
       profile=labKey()
-      track.dash=Dash.open(profile,ac.storage,car.ffbMultiplier)
+      track.dash=dash
       pace=nil
     elseif not pcall(recall) then
       pace,memory,store,profile=.92,nil,nil,nil
@@ -357,12 +376,17 @@ local function start(fromPit,resuming)
   if hand.mode=='training' and policy~='legacy' and policy~='self' and not fixed then track.search=Search.new(pace) end
   if policy~='legacy' and policy~='self' then track.vehicle.box=track.vehicle.box or {power={},down={}} end
   state=D.new(track,pace)
+  if track.dash then
+    local ok,obj=pcall(Archive.open,ac.storage,journal and journal.id,
+      table.concat({carID,layout,profile or '-',hand.mode,fixed and 'fixed' or 'live'},' '))
+    archive=ok and obj or nil
+  end
   if track.dash then state.trace=Trace.new(ac.storage,journal and journal.id) end
+  if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints=''},'trial050:'..id)
+    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial051:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
-    state.corner=Corner.new(track.length,trialLog)
     state.trials.corner=state.corner
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
   end
@@ -437,10 +461,15 @@ local function transmit(d,c,dt)
     input.clutch=1
     return
   end
-  local dir,clutch=G.step(d,{gear=car.gear,rpm=car.rpm,limiter=car.rpmLimiter,count=car.gearCount,
+  local before=d.shift
+  local dir,clutch=G.step(d,{s=c.s,gear=car.gear,rpm=car.rpm,limiter=car.rpmLimiter,count=car.gearCount,
     adaptiveLaunch=policy=='self',autoClutch=car.autoClutch,hPattern=car.hShifter,gas=d.gas,brake=d.brake,v=c.v,spin=c.spin,
     rearLock=c.rearLock,lockSlip=c.lockSlip,actualGas=c.actualGas,lat=math.abs(c.lat),assisted=c.assisted,
-    lowerKmh=d.gears[car.gear-1],override=c.override or (d.recovery and car.gear<=1)},dt)
+    currentKmh=d.gears[car.gear],lowerKmh=d.gears[car.gear-1],override=c.override or (d.recovery and car.gear<=1)},dt)
+  if before and not d.shift and car.gear==before.target then
+    ac.log(('AD51 accepted t=%.3f gear=%d rpm=%.0f kmh=%.1f clutchCmd=%.2f elapsed=%.3f'):format(
+      d.time,car.gear,car.rpm,c.v*3.6,clutch,before.age))
+  end
   if d.downResult then
     local r=d.downResult
     event(('downshift from=%d peakRatio=%.3f excess=%.3f slide=%s'):format(r.from,r.peak,r.extra,tostring(r.slid==true)))
@@ -459,6 +488,8 @@ local function transmit(d,c,dt)
     d.refused=nil
   end
   if dir~=0 then
+    ac.log(('AD51 request t=%.3f from=%d to=%d rpm=%.0f kmh=%.1f clutchCmd=%.2f high=%.3f'):format(
+      d.time,car.gear,car.gear+dir,car.rpm,c.v*3.6,clutch,d.limiterTime or 0))
     if d.shift.direct then input.requestedGearIndex=d.shift.target
     else input.gearUp,input.gearDown=dir>0,dir<0 end
     event(('shift request %d to %d rpm=%.0f direct=%s'):format(car.gear,car.gear+dir,car.rpm,tostring(d.shift.direct)))
@@ -504,6 +535,11 @@ local function instrument(d,c)
     or d.shiftFault and 'fault' or d.resumeTime and 'handover' or c.override and 'manual'
     or (input.clutch or 1)<=.95 and 'clutch'
     or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
+  if type(car.ffbFinal)=='number' then
+    if not reason and d.lastForce and math.abs(car.ffbFinal-d.lastForce)>.32 then d.shockAt=d.time end
+    d.lastForce=car.ffbFinal
+    d.wheelShock=d.shockAt and d.time-d.shockAt<.35
+  end
   local time=type(car.timestamp)=='number' and car.timestamp*.001 or d.time
   Dash.step(b,time,car.speedKmh,car.gear,input.gas,input.brake,input.steer,reason,
     cfg.thrust,cfg.braking,not d.foreground,car.ffbFinal,car.ffbMultiplier)
@@ -522,6 +558,7 @@ local function trialFrame(tests,d,c)
   local dx,dz=b.x-a.x,b.z-a.z
   local heading=(math.atan2 or math.atan)(dx*c.fz-dz*c.fx,dx*c.fx+dz*c.fz)
   Trials.frame(tests,{distance=c.s%1*t.length,time=d.time,heading=heading,
+    left=a.freeLo,right=a.freeHi,shock=d.wheelShock,
     offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
     observedBrake=c.actualBrake,limit=d.limit or '-',filter=d.filter or '-'})
@@ -645,6 +682,7 @@ local function tick(dt)
       profile=currentProfile
       track.dash=Dash.open(profile,ac.storage,car.ffbMultiplier)
       d.wetStart,d.gripStart=wet(),sim.roadGrip
+      track.vehicle.envelope=Capability.build(track.dash,track.vehicle,within(car.gearCount,1,12,6))
       mismatch=true
       event('dashboard profile changed')
     end
@@ -664,7 +702,7 @@ local function tick(dt)
     local t=d.trials
     local gap=dt>.20 or (c.clock and t.clock and (c.clock<t.clock or c.clock-t.clock>200))
     t.clock=c.clock
-    local stop=(d.finishing or d.stopAfter) and 'finish' or d.mixed and 'profile'
+    local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and 'clock-gap'
       or d.shiftFault and 'gearbox' or c.override and 'takeover'
       or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
     if stop and (t.ready or stop=='finish' or stop=='profile' or stop=='takeover') then experiment(d,Trials.abort,stop)
@@ -677,7 +715,9 @@ local function tick(dt)
     local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
     if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
     elseif changed and not d.recovery and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length) end
-  elseif d.mixed or d.changed then d.corner=nil end
+  elseif d.changed then
+    d.corner=nil
+  end
   if d.trials and d.trials.ready and not d.trials.disabled then
     local failed=d.recovery and 'rescue' or d.gap and 'clock-gap' or
       (car.isLapValid==false and car.lapCount==d.lap) and 'invalid-lap'
@@ -718,6 +758,7 @@ local function tick(dt)
       end
     elseif d.brake<.01 then d.braking=false end
   else d.braking=false end
+  diagnostic(Archive.sample,d,c,input.clutch)
   if track.search and not d.finishing and not d.pit then
     Search.observe(track.search,c.slip,d.pathError or d.error,dt)
   end
@@ -900,6 +941,17 @@ local function tick(dt)
     else detail=('pace=%.3f used=%.3f'):format(pace,used) end
     log(('CROSS count=%d valid=%s ACms=%d covered=%.1f maxError=%.2f slip=%.2f latG=%.2f %s why=%s memory=%s'):
       format(car.lapCount,tostring(ok),car.previousLapTimeMs,covered,d.peakError,d.peakSlip,d.peakLat,detail,why,saved))
+    -- Never change the envelope midway through a reference/trial/reference set.
+    local round=d.trials and d.trials.model and d.trials.round
+    if track.dash and not track.freeze and not d.mixed and (not round or round~=d.capRound) then
+      track.vehicle.envelope=Capability.build(track.dash,track.vehicle,within(car.gearCount,1,12,6))
+      d.capRound=round
+      ac.log(('AD51 envelope n=%d ffbBands=%d'):format(track.vehicle.envelope.n,track.vehicle.envelope.supported))
+    end
+    if track.dash and not track.freeze and not d.changed and not d.corner then
+      d.corner=Corner.new(track.length,trialLog)
+    end
+    if d.corner and (not d.trials or d.trials.disabled) then Corner.cross(d.corner,ok) end
     d.mixed=d.changed
     d.lap,d.lastCross,d.peakSlip,d.peakError,d.peakLat,d.hasGas=car.lapCount,d.progress,0,0,0,false
     d.dirty=d.recovery~=nil or d.blocked~=nil or d.shiftAbort==true
@@ -1157,7 +1209,12 @@ local function responsive()
         b.reason=='camera' and '请切座舱' or b.reason=='clock' and '等待时钟' or '采样暂停'
     end
   end
-  if d and d.trials and not frozen and not d.trials.disabled then learning=d.trials.stage end
+  if d and b and not frozen then
+    if d.finishing or d.recovery or d.pit or d.mixed then learning='已暂停'
+    elseif b.reason=='camera' then learning='请切座舱'
+    elseif d.trials and not d.trials.disabled then learning=d.trials.stage
+    else learning='仅标定' end
+  end
   local ref=M.baseline(memory)
   local line=track and track.line
   local vm={active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
@@ -1219,4 +1276,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.5.0')
+log('Ready 0.5.1')

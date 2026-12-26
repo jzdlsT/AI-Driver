@@ -5,10 +5,11 @@ local Z=require('./trial_zones')
 local C=require('./corner_response')
 local R=require('./response')
 local T={}
+local Local=require('./local_policy')
 local max,min,abs=math.max,math.min,math.abs
 local function limit(x,lo,hi) return max(lo,min(x,hi)) end
 local tolerances={speed=1.4,offset=.55,heading=.055,drift=.30,resolution=.035}
-local steps={corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
+local steps={line=.22,rotate=.035,corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
 local function log(t,fmt,...) t.log(fmt:format(...)) end
 
 -- A stored hint is only an invitation to repeat a trial, never permission
@@ -16,6 +17,11 @@ local function log(t,fmt,...) t.log(fmt:format(...)) end
 function T.new(length,context,logger,store)
   local t={length=length,context=context,log=logger,store=store,round=0,
     history={},rows={},zones={},faults=0,stage='标定',clock=nil}
+  -- Short stints must not always restart with the same experiment.
+  -- Carry only the completed schedule index. Wins are session-local.
+  if store and type(store.cursor)=='number' and store.cursor>=0 and store.cursor<1000000 then
+    t.round=math.floor(store.cursor)
+  end
   if store and type(store.hints)=='string' then
     for key,step,visits in store.hints:gmatch('([a-z]+%-%d+%-%d+),([^,;]+),(%d+);') do
       local kind=key:match('^%a+')
@@ -30,6 +36,7 @@ end
 
 local function save(t)
   if not t.store then return end
+  t.store.cursor=t.round
   local parts={}
   for key,h in pairs(t.history) do
     parts[#parts+1]=('%s,%.8g,%d;'):format(key,h.step,h.visits)
@@ -40,20 +47,27 @@ end
 
 local function learn(t,z,decision)
   local h=t.history[z.key]
-  if decision=='unknown' then return end
+  if decision=='unknown' then h.wins=0 return end
   h.visits=h.visits+1
   if decision=='retest' then
+    local proposal=z.threshold or z.step
+    if h.proposal and abs(h.proposal-proposal)>.0001 then h.wins=0 end
+    h.proposal=proposal
     h.wins=h.wins+1
     if h.wins>=2 then
       -- Probe farther on the next comparison, still versus the original.
       if z.kind=='corner' and t.corner then C.confirm(t.corner,z) end
+      if t.corner then
+        Local.accept(t.corner,z)
+        h.adopted=t.corner.policies[z.key]~=nil
+      end
       h.step=h.step*1.25
       h.wins=0
     end
   elseif decision=='failed' or decision=='slower' then
     h.step=h.step*.5
     h.wins=0
-    if z.kind=='up' then h.step=-h.step end
+    if z.kind=='up' or z.kind=='line' then h.step=-h.step end
   elseif decision=='unresolved' then
     h.wins=0
     h.step=h.step*1.2
@@ -120,11 +134,17 @@ end
 -- continues in parallel. Only the next bracket sees its updated estimates.
 local function schedule(t,model)
   t.round=t.round+1
+  if t.corner then
+    for key,h in pairs(t.history) do
+      if h.adopted and not t.corner.policies[key] then h.adopted=nil end
+    end
+  end
   t.zones=Z.pick(t.rows,t.length,t.round,t.history)
   if #t.zones==0 then log(t,'discovery empty') return end
   t.model=assert(R.decode(R.encode(model)))
   for _,z in ipairs(t.zones) do
-    local h=t.history[z.key] or {step=steps[z.kind],wins=0,visits=0}
+    local sign=z.kind=='line' and z.gear==2 and -1 or 1
+    local h=t.history[z.key] or {step=steps[z.kind]*sign,wins=0,visits=0}
     t.history[z.key]=h
     z.phase,z.step,z.passes=1,h.step,{}
     log(t,'zone round=%d site=%s start=%.2f span=%.2f extra=%.2f at=%.2f step=%.5f',
@@ -137,7 +157,11 @@ end
 -- the covering lap (including a wrapped tail) has been accepted.
 function T.cross(t,model,valid,remaining)
   if t.disabled then return end
-  if t.corner then C.cross(t.corner,valid) end
+  if t.corner then
+    t.corner.comparing=#t.zones>0
+    C.cross(t.corner,valid)
+    t.corner.comparing=false
+  end
   if t.cooldown then
     t.cooldown=valid and t.cooldown-1 or 2
     if t.cooldown>0 then return end
@@ -156,6 +180,7 @@ function T.cross(t,model,valid,remaining)
   if done then
     for _,z in ipairs(t.zones) do if not z.cancelled then result(t,z) end end
     t.faults=0
+    if t.corner and t.corner.clean>=2 then C.cross(t.corner,true) end
     save(t)
     t.model,t.zones=nil,{}
   end
@@ -223,8 +248,8 @@ function T.prepare(t,d,c)
   local z=t.active
   if not z or z.phase~=2 or t.disabled or not t.ready then return end
   local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
-  local duration=({corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
-  if x< -min(z.lead*.75,z.speed*(z.kind=='corner' and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end
+  local duration=({line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
+  if x< -min(z.lead*.75,z.speed*((z.kind=='corner' or z.kind=='line') and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end
   z.x=x
   d.probe=z
 end

@@ -14,6 +14,8 @@ local Response=require('./response')
 local speed=require('./speed_plan')
 local dynamics=require('./dynamics')
 local corridor=require('./corridor')
+local maneuver=require('./maneuver')
+local Local=require('./local_policy')
 function D.plan(t,pace)
   if t.policy=='self' then
     t.pace=nil
@@ -171,7 +173,11 @@ local function recover(d,c,dt,i,u,offset,alignment)
   local front,rear,left,right,ground=math.huge,0
   if c.clearance then front,rear,left,right,ground=c.clearance() end
   r.front,r.rear,r.left,r.right,r.ground=front,rear,left,right,ground
-  local roadClear=c.out==0 and offset<1.35 and alignment>.94 and not c.unstable
+  local here=d.t.p[i]
+  local inside=d.t.policy=='self' and here.freeLo and d.error>here.freeLo+.3 and d.error<here.freeHi-.3
+    and alignment>.985 and abs(d.error-(r.previous or d.error))<dt*1.5
+  r.previous=d.error
+  local roadClear=c.out==0 and (offset<1.35 or inside) and alignment>.94 and not c.unstable
     and (c.gear or 1)>0 and r.reverse==0 and front>3 and (c.forward or 0)>-.12
   if r.reverse==0 and (c.forward or 0)<-1.6 then r.arrest=true end
   if (c.forward or 0)>-.12 or r.reverse>0 or c.gear==-1 then r.arrest=false end
@@ -179,9 +185,11 @@ local function recover(d,c,dt,i,u,offset,alignment)
   if r.aligned>=.5 then
     d.recovery,d.mode,d.stall,d.discontinuity=nil,nil,0,false
     d.rescue=false
+    d.merging,d.prevX,d.prevZ=true,nil,nil
     return d
   end
   local tx,tz=ahead(d.t,i,u,clamp(6+offset*.70,6,22))
+  if d.t.policy=='self' then tx,tz=maneuver.rejoin(d,c,i,r,alignment,offset,tx,tz) end
   local x,z=tx-c.x,tz-c.z
   local straight=x*c.fx+z*c.fz
   local side=-x*c.fz+z*c.fx
@@ -266,7 +274,14 @@ local function recover(d,c,dt,i,u,offset,alignment)
       end
     elseif r.blocked>4 then d.rescue=true end
   end
-  if c.v>8 then steer=clamp(steer,-.16,.16) end
+  if c.v>8 then
+    if d.t.policy=='self' then
+      local a,b=d.t.p[i],d.t.p[(i+1)%d.t.n]
+      local heading=((b.x-a.x)*c.fz-(b.z-a.z)*c.fx)/a.ds
+      local cap=clamp(26*c.grip/(c.v*c.v),.025,.16)
+      steer=clamp(steer*.4-heading*.75,-cap,cap)
+    else steer=clamp(steer,-.16,.16) end
+  end
   d.steer=near(d.steer,steer,1.7,1.7,dt)
   d.mode,d.target=mode,target
   local gas=clamp((target-c.v)*.24+.09,0,r.reverse>0 and .28 or .41)
@@ -300,6 +315,19 @@ function D.step(d,c,dt)
 
   local a,b=t.p[i],t.p[(i+1)%t.n]
   local alignment=((b.x-a.x)*c.fx+(b.z-a.z)*c.fz)/a.ds
+  if d.finishing then
+    local steer=maneuver.stop(d,c,i,alignment)
+    d.steer=near(d.steer,steer,1.65,1.65,dt)
+    d.gas,d.target,d.limit,d.gearRequest=0,0,'finish',nil
+    local pressure=c.v<1 and .55 or clamp(.45*sqrt(max(.12,c.grip)),.15,.55)
+    if c.v>5 and not c.unstable then
+      local lat=abs(c.lat or 0)/max(1,c.grip*(t.vehicle and t.vehicle.lateral or 7))
+      pressure=pressure*clamp(1-lat*.56,.4,1)
+    end
+    pedals(d,0,pressure,dt)
+    d.time=d.time+dt
+    return d
+  end
   local look=clamp(4.8+c.v*.40,6,20)
   local tx,tz,_,_,last=ahead(t,i,u,look)
   local x,z=tx-c.x,tz-c.z
@@ -308,7 +336,7 @@ function D.step(d,c,dt)
   -- Race control decides validity. A usable alternative line, including
   -- three wheels outside, is not a reason to enter the recovery state.
   d.departure=c.out==4 and (d.departure or 0)+dt or 0
-  if d.recovery or d.discontinuity or (c.out==4 and offset>5 and c.v<2) or d.departure>=.35 or c.unstable or c.gear==-1
+  if d.recovery or d.discontinuity or (c.out==4 and offset>5 and (c.v<2 or t.policy=='self' and offset>8)) or d.departure>=.35 or c.unstable or c.gear==-1
     or alignment<.25 or x*c.fx+z*c.fz<=0 or d.stall>=3 or (c.forward and c.forward<-.8) then
     d.merging,d.pathError,d.diverging=nil,nil,nil
     d.window,d.limit,d.risk=nil,'recovery',0
@@ -316,6 +344,7 @@ function D.step(d,c,dt)
   end
   if t.policy=='self' or t.policy=='entry' or t.policy=='rollout' then
     tx,tz=corridor.aim(d,c,i,last,look,tx,tz)
+    tx,tz=Local.aim(d,c,i,last,look,tx,tz)
     x,z=tx-c.x,tz-c.z
   end
   local right=-x*c.fz+z*c.fx
@@ -408,13 +437,6 @@ function D.step(d,c,dt)
     gas=gas/(1+blend*wheelspin*6)
     d.limit='launch'
   elseif c.v<3 then gas,d.limit=min(gas,cfg and cfg.launch or .54),'launch' end
-  -- Only for explicitly requested offline solo finishes. Keep steering through
-  -- the slowdown, preserve stronger corner braking and never resume throttle.
-  if d.finishing then
-    d.target,gas,d.limit=0,0,'finish'
-    d.gas=0
-    brake=max(brake,c.v<1 and .55 or .31*sqrt(surface))
-  end
   pedals(d,gas,brake,dt)
   d.stall=(c.v<.45 and d.gas>.20) and d.stall+dt or 0
   d.time=d.time+dt

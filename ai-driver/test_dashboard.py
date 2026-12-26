@@ -74,7 +74,7 @@ local function trial(fixed,cold)
         return layout
       end
       assert(not key:find('dyn04') and not key:find('teacher') and not key:find('transfer'),key)
-      if layout.model and key:find('^lab050:') and not key:find(':wheel:') then activeKey=key end
+      if layout.model and key:find('^lab051:') and not key:find(':wheel:') then activeKey=key end
       saved[key]=saved[key] or layout
       return saved[key]
     end

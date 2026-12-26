@@ -1,0 +1,13 @@
+layout,plant,mode,valid_of_10,mean_ms,guard_messages,timeout_or_journal_errors,score_rows,script_errors
+wide,low,old,10,36226.4,3,0,4,0
+wide,high,old,10,32733.8,0,0,3,0
+tight,low,old,10,26794.8,8,0,1,0
+tight,high,old,10,24196.5,0,0,3,0
+wide,low,self,10,36380.0,4,0,4,0
+wide,high,self,10,33480.3,0,0,3,0
+tight,low,self,10,26853.1,5,0,3,0
+tight,high,self,10,24715.2,0,0,3,0
+wide,low,fixed,10,38666.8,0,0,0,0
+wide,high,fixed,10,34610.0,0,0,0,0
+tight,low,fixed,10,28198.1,0,0,0,0
+tight,high,fixed,10,25448.0,0,0,0,0
