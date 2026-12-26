@@ -140,6 +140,9 @@ local function schedule(t,model)
     end
   end
   t.zones=Z.pick(t.rows,t.length,t.round,t.history)
+  for i=#t.zones,1,-1 do
+    if C.blocked(t.corner,t.zones[i]) then table.remove(t.zones,i) end
+  end
   if #t.zones==0 then log(t,'discovery empty') return end
   t.model=assert(R.decode(R.encode(model)))
   for _,z in ipairs(t.zones) do
@@ -246,7 +249,7 @@ end
 function T.prepare(t,d,c)
   d.probe=nil
   local z=t.active
-  if not z or z.phase~=2 or t.disabled or not t.ready then return end
+  if not z or z.phase~=2 or t.disabled or not t.ready or C.blocked(t.corner,z) then return end
   local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
   local duration=({line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
   if x< -min(z.lead*.75,z.speed*((z.kind=='corner' or z.kind=='line') and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end

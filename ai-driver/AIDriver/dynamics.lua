@@ -3,6 +3,8 @@ local M={}
 local Actions=require('./trial_actions')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
+local Approach=require('./approach')
+local Local=require('./local_policy')
 local T=require('./transfer')
 local min,max,abs,sqrt=math.min,math.max,math.abs,math.sqrt
 local function clamp(x,a,b) return min(b,max(a,x)) end
@@ -104,7 +106,7 @@ end
 
 -- A: can we keep accelerating through the actuator delay and still enter?
 -- Account for pressure already built. Lift when coasting is sufficient.
-local function entry(d,c,n,k,power,brake,loss,engine)
+local function entry(d,c,n,k,power,brake,loss,engine,dt)
   local v=c.v
   local delay=.21+.22*d.gas+.14*max(0,1-d.brake*1.5)
   delay=Actions.preview(d.probe,delay)
@@ -121,6 +123,8 @@ local function entry(d,c,n,k,power,brake,loss,engine)
   local strong=need>1.6 and q.at>travel+3
   if spare<.65 and strong then d.committed=true end
   if not strong or spare>12 and need<.55*brake then d.committed=false end
+  local correction052=0
+  if d.t.policy=='self' then correction052=Approach.feedback(d,c,dt,q,strong,need,spare) end
   -- At the apex use the remaining lateral grip. A small overshoot of the
   -- nominal curvature constraint alone is not evidence for another brake tap.
   local supported=d.lat>5*c.grip and d.slip<1.02 and abs(d.error)<.85
@@ -134,6 +138,13 @@ local function entry(d,c,n,k,power,brake,loss,engine)
       force=clamp(force+d.responseError*min(1,need/3),0,brake)
     end
     if not strong then force=min(brake,extra) end
+    -- Both estimates can describe the same deficiency. Do not add them.
+    -- Top up a premature release, not an already adequate request.
+    -- Decide from this frame's proposal to avoid alternating every tick.
+    local topup=min(correction052,max(0,need-force))
+    if d.urgent then d.urgent=topup>0 end
+    force=min(brake,force+topup)
+    if d.t.policy=='self' then d.force052=force end
     if force>1 then return 0,force/d.stopping,spare,q end
   end
   if spare<.65 then return 0,0,spare,q end
@@ -294,14 +305,24 @@ function M.step(d,c,dt,i,u)
     engine=T.engine(not d.mixed and t.bank or nil,c,engine)
   end
   local loss=drag+9.81*t.p[i].slope
-  local n,k=bounds(d,c,i,u,ay,ax,base,aero)
+  d.previewScale=d.corner and Corner.brakeScale(d.corner,c.s*t.length) or 1
+  local n,k=bounds(d,c,i,u,ay,ax*d.previewScale,base,aero)
   local fn=t.policy=='rollout' and rollout or entry
-  local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine)
-  d.rawGas,d.rawBrake,d.utilization,d.horizonTurn=g,b,utilization,ahead.turn
-  if d.probe then
-    local original=g
-    g,b=Actions.pedals(d.probe,d,c,g,b,reserve,brake)
-    if g>original then power=max(power,g*d.thrust) end
+  d.force052,d.urgent,d.need052=0,false,0
+  d.available052,d.ax052,d.utilization=brake,ax,utilization
+  local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine,dt)
+  d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
+  local action=d.probe or (base and Local.gas(d,c))
+  d.gasTest=nil
+  if action then
+    local original,used=g,action.used
+    g,b=Actions.pedals(action,d,c,g,b,reserve,brake)
+    if g>original then
+      -- A lift test changes only the preview proposal, never grip limits.
+      if min(g,power/d.thrust)>original+.0001 then
+        d.gasTest=d.probe and 'trial' or 'reuse'
+      else action.used=used end
+    end
   end
   d.filter='none'
   -- Merge adjacent braking requests. An isolated weak demand first gets

@@ -37,7 +37,7 @@ probe.applied=applied
 C.confirm(m,probe)
 near(C.factor(m,450,20),eased)
 local clean=C.new(1000,noop)
-d.beta,d.slip=0,.2
+d.beta,d.slip,d.error=0,.2,0
 for i=1,80 do d.lap=i d.time=d.time+4 C.observe(clean,d,c,.05) end
 near(C.factor(clean,450,20),1)
 C.confirm(clean,{key='corner-2-10',step=.08,at=450,speed=20})

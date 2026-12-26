@@ -13,6 +13,7 @@ local Dash=require('./dashboard')
 local Trace=require('./action_trace')
 local Trials=require('./trials')
 local Corner=require('./corner_response')
+local Approach=require('./approach')
 local Archive=require('./stint_log')
 local Capability=require('./capability')
 local archive
@@ -670,6 +671,9 @@ local function tick(dt)
     return
   end
   local prior=d.mode
+  if d.repeatStop and not d.finishing then
+    d.stopAfter,d.finishing,d.dirty=nil,true,true
+  end
   if d.stopAfter and (d.recovery or d.time-d.stopAfter.time>math.max(300,track.length/8)) then
     d.stopAfter,d.finishing,d.dirty=nil,true,true
     event('finish-lap interrupted, controlled finish')
@@ -710,7 +714,13 @@ local function tick(dt)
   end
   if d.pit then
     d.gas,d.brake,d.time=0,.55,d.time+dt
-  else D.step(d,c,dt) end
+  else
+    D.step(d,c,dt)
+    if track.dash and hand.mode=='training' and Approach.repeatStop(d,c) then
+      d.repeatStop=true
+      event(('repeat stop lap=%d s=%.5f'):format(d.lap,c.s))
+    end
+  end
   if d.corner and not d.mixed and not d.finishing and not d.pit and not d.stopAfter and not d.changed and not c.override then
     local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
     if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
@@ -769,7 +779,7 @@ local function tick(dt)
     d.dirty=true
     d.rescue=false
     d.gearRequest=nil
-    if d.recovery and not d.locked then d.brake=.55 end
+    if d.recovery and v<1 and not d.locked then d.brake=.55 end
     d.still=(v<.05 and dt<=.22) and (d.still or 0)+dt or 0
     input.steer,input.gas,input.brake,input.requestedGearIndex=d.steer,0,d.brake,0
     input.gearUp,input.gearDown=false,false
@@ -800,7 +810,7 @@ local function tick(dt)
     end
   end
   status=d.mode or (d.foreground and '驾驶中  /  Active' or '后台驾驶  /  Background')
-  if d.rescue and v<.7 then
+  if d.rescue and not d.repeatStop and v<.7 then
     d.rescue=false
     if rescueEnabled and not d.didReset and ac.isCarResetAllowed() then
       input.gas,input.brake,input.steer,input.requestedGearIndex=0,0,0,0
@@ -950,6 +960,7 @@ local function tick(dt)
     end
     if track.dash and not track.freeze and not d.changed and not d.corner then
       d.corner=Corner.new(track.length,trialLog)
+      if d.trials then d.trials.corner=d.corner end
     end
     if d.corner and (not d.trials or d.trials.disabled) then Corner.cross(d.corner,ok) end
     d.mixed=d.changed
@@ -1276,4 +1287,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.5.1')
+log('Ready 0.5.2')

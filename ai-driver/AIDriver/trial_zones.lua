@@ -30,6 +30,7 @@ function Z.pick(rows,L,round,history)
   local priority={}
   for j=1,#order do priority[order[(round+j-2)%#order+1]]=j end
   local last={}
+  local lift
   local function offer(i,kind,gear,quality)
     local f=rows[i]
     if last[kind] and f.time-last[kind]<1.4 then return end
@@ -48,6 +49,10 @@ function Z.pick(rows,L,round,history)
     sites[#sites+1]={start=(f.distance-lead)%L,length=L,span=span,pad=pad,
       total=span+pad,lead=lead,kind=kind,gear=gear,at=f.distance,key=key,
       rank=rank,maxGap=.20,maxRate=180,speed=f.speed}
+    -- Reserve one early slot for a stable, unbraked preview lift.
+    -- A confirmed retest takes priority. Rotate after the first bracket.
+    if kind=='gas' and round==1 and not h and f.filter=='none' and f.limit=='balance'
+      and abs(f.steer)<.08 and (not lift or rank<lift.rank) then lift=sites[#sites] end
   end
   for i=2,#rows-1 do
     local f,p=rows[i],rows[i-1]
@@ -71,14 +76,15 @@ function Z.pick(rows,L,round,history)
           offer(i,'line',sign==1 and 1 or 2,min(5,steer*15))
         end
       end
-      if f.gas<.965 and p.gas>=.965 and f.brake<.01 then
-        local low,braking=f.gas,false
+      if f.gas<.965 and p.gas>=.965 and f.brake<.01 and (not f.limit or f.limit=='balance' or f.limit=='power') then
+        local low,braking,elapsed=f.gas,false,0
         for j=i,min(i+30,#rows) do
           if rows[j].time-f.time>.85 then break end
+          elapsed=rows[j].time-f.time
           low=min(low,rows[j].gas)
           if rows[j].brake>.025 or rows[j].gear~=f.gear then braking=true end
         end
-        if not braking and low<.88 then offer(i,'gas',f.gear,4*(1-low)) end
+        if elapsed>=.65 and not braking and low<.88 then offer(i,'gas',f.gear,4*(1-low)) end
       end
       if p.gear>0 and f.gear~=p.gear then
         if f.gear==p.gear+1 then offer(i,'up',p.gear,1)
@@ -89,6 +95,7 @@ function Z.pick(rows,L,round,history)
       end
     end
   end
+  if lift then lift.rank=0 end
   table.sort(sites,function(a,b) return a.rank<b.rank or a.rank==b.rank and a.at<b.at end)
   for _,z in ipairs(sites) do
     local clear=true

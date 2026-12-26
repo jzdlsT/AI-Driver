@@ -4,7 +4,9 @@ A modular AI racing driver designed to learn from human-accessible sensory input
 
 **Development status** · The current offline prototype still uses simulator telemetry for navigation and safety checks. Training and racing with only information available to human drivers remains a research goal.
 
-0.5.1 离线单车开发包已完成本地打包。新增分车走线评价、局部横移试验、收车与回归控制。合成测试中新版训练快于冻结，仍慢于 0.5.0 训练，尚待游戏验证。见[第 023 期开发日志](reports/023-分车走线与安全回归.md)和[0.5.1 验收清单](docs/0.5.1-车辆能力与走线.md)。
+0.5.2 离线单车测试包已打包，游戏内待验收。高速转向阻尼、制动反馈、同段失误处理和补油复用详见[第 025 期](reports/025-高速制动与重复失误.md)。80 个合成计时圈有效，尚未证明普遍提速。
+
+0.5.1 离线单车开发包已完成本地打包。新增分车走线评价、局部横移试验、收车与回归控制。合成测试中新版训练快于冻结，仍慢于 0.5.0 训练。实测见[第 024 期](reports/024-赞德沃特制动与版本回归.md)。见[第 023 期开发日志](reports/023-分车走线与安全回归.md)和[0.5.1 验收清单](docs/0.5.1-车辆能力与走线.md)。
 
 0.5.0 离线单车工程测试包已完成本地打包，新增分车区间试探与重复失误修正。[第 021 期](reports/021-分车试探与重复失误.md)列出使用方式、合成环道结果和待测项目。[第 022 期](reports/022-换车长测与走线对照.md)记录游戏内测试与局限，尚未验证等预算提速。仓库不含本机游戏资源、日志或更新所需的历史 ZIP。
 

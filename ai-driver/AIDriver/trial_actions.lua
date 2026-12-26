@@ -31,6 +31,9 @@ function P.pedals(z,d,c,g,b,reserve,brake)
     local weight=min(1,abs(d.steer)*10)*min(1,reserve/2)
     if weight>.02 then b=b*(1-z.step*weight) z.used=true end
   elseif z.kind=='gas' and b==0 and g>0 and g<.99 and x>-.25
+      and x<1.25 and z.gear==c.gear and not d.committed and not d.gap
+      and (c.out or 0)==0 and not c.disconnected and not d.mixed and not d.merging
+      and (d.slip or 0)<1 and abs(d.error or 0)<.85 and (d.diverging or 0)<.5
       and reserve>0 and c.spin<.09 and not c.assisted and abs(d.beta or 0)<.04 then
     local new=min(1,g+z.step*min(1,reserve*2))
     if new>g+.0001 then g=new z.used=true end

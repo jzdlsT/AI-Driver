@@ -16,6 +16,7 @@ local dynamics=require('./dynamics')
 local corridor=require('./corridor')
 local maneuver=require('./maneuver')
 local Local=require('./local_policy')
+local Approach=require('./approach')
 function D.plan(t,pace)
   if t.policy=='self' then
     t.pace=nil
@@ -315,6 +316,7 @@ function D.step(d,c,dt)
 
   local a,b=t.p[i],t.p[(i+1)%t.n]
   local alignment=((b.x-a.x)*c.fx+(b.z-a.z)*c.fz)/a.ds
+  if d.gap or d.recovery or d.finishing or span>.12 then Approach.reset(d) end
   if d.finishing then
     local steer=maneuver.stop(d,c,i,alignment)
     d.steer=near(d.steer,steer,1.65,1.65,dt)
@@ -329,6 +331,9 @@ function D.step(d,c,dt)
     return d
   end
   local look=clamp(4.8+c.v*.40,6,20)
+  if t.policy=='self' and not c.pit and not d.recovery and c.out==0 and not d.merging then
+    look=Approach.guide(d,c,i,dt,look)
+  else d.hx,d.longView,d.look,d.yawTrim=nil,nil,nil,nil end
   local tx,tz,_,_,last=ahead(t,i,u,look)
   local x,z=tx-c.x,tz-c.z
   -- A momentary wheel count does not prove a spin or invalidate a lap.
@@ -339,6 +344,7 @@ function D.step(d,c,dt)
   if d.recovery or d.discontinuity or (c.out==4 and offset>5 and (c.v<2 or t.policy=='self' and offset>8)) or d.departure>=.35 or c.unstable or c.gear==-1
     or alignment<.25 or x*c.fx+z*c.fz<=0 or d.stall>=3 or (c.forward and c.forward<-.8) then
     d.merging,d.pathError,d.diverging=nil,nil,nil
+    Approach.reset(d)
     d.window,d.limit,d.risk=nil,'recovery',0
     return recover(d,c,dt,i,u,offset,alignment)
   end
@@ -377,6 +383,7 @@ function D.step(d,c,dt)
     else d.beta=0 end
     d.prevX,d.prevZ=c.x,c.z
   end
+  if t.policy=='self' and d.look then demand=Approach.damp(d,c,i,demand,cfg) end
   demand=clamp(demand,-cap,cap)
   local rate=clamp(max(.85,2.4-c.v*.035)*angleScale,.85,2.2)
   d.steer=near(d.steer,d.steer+(demand-d.steer)*(1-math.exp(-dt/.095)),rate,rate,dt)

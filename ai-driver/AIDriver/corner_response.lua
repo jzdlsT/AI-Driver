@@ -3,7 +3,53 @@
 local C={}
 local min,max,abs=math.min,math.max,math.abs
 function C.new(length,logger)
-  return {length=length,log=logger,areas={},evidence={},cells={},policies={},history={}}
+  return {length=length,log=logger,areas={},evidence={},cells={},policies={},history={},approaches={}}
+end
+
+-- Estimate the upstream approach from the speed and braking actually seen.
+-- Do not classify a stall, exit spin or a clean slide as a missed entry.
+local function missed(m,d,c,s)
+  local speed,pressure=c.v,0
+  for _,p in ipairs(m.history) do
+    local age=d.time-p.time
+    if age>=0 and age<9 and (s-p.at)%m.length<min(600,m.length*.45) then
+      speed=max(speed,p.v)
+      if age<4 then pressure=max(pressure,p.brake) end
+    end
+  end
+  if speed<20 or pressure<.1 or d.gap or d.discontinuity or c.gear==-1 or c.v<3
+    or (c.spin or 0)>.12 and (d.gas or 0)>.3 then return end
+  local reach=min(m.length*.44,speed^2/(1.3*max(3,d.ax052 or 6))+speed*.65+35)
+  local a={at=s,reach=reach,loss=.20}
+  for i=#m.approaches,1,-1 do
+    local h=m.approaches[i]
+    if abs((s-h.at+m.length/2)%m.length-m.length/2)<min(80,m.length*.1) then
+      a.loss=min(.35,h.loss+.12)
+      table.remove(m.approaches,i)
+    end
+  end
+  m.approaches[#m.approaches+1]=a
+  m.log(('guard approach=%.1f reach=%.1f peak=%.1f reduction=%.3f'):format(s,reach,speed,a.loss))
+end
+
+function C.brakeScale(m,s)
+  local scale=1
+  for _,a in ipairs(m.approaches or {}) do
+    local x=(a.at-s)%m.length
+    local w=min(1,max(0,(1-x/a.reach)*4),x/30)
+    scale=min(scale,1-a.loss*w)
+  end
+  return scale
+end
+
+function C.blocked(m,z)
+  if not m or (m.clean or 0)>=2 then return false end
+  for _,a in ipairs(m.approaches or {}) do
+    -- Include the intervention window, also across start/finish.
+    local start=z.start or z.at
+    if (a.at+40-start)%m.length<a.reach+40+(z.total or 0) then return true end
+  end
+  return false
 end
 
 -- Recovery is enough to trigger protection. A legal slide needs sustained
@@ -11,11 +57,12 @@ end
 function C.observe(m,d,c,dt)
   local s=c.s*m.length
   local recovery=d.recovery~=nil
-  -- Keep roughly the last second of commanded actions for attribution.
+  if d.gap then m.history={} end
+  -- Longer speed history for entry distance, short action history for attribution.
   if not recovery and (not m.at or d.time-m.at>=.09) then
     m.at=d.time
-    m.history[#m.history+1]={at=s,gas=d.gas or 0,brake=d.brake or 0,gear=c.gear,time=d.time}
-    if #m.history>12 then table.remove(m.history,1) end
+    m.history[#m.history+1]={at=s,v=c.v,gas=d.gas or 0,brake=d.brake or 0,gear=c.gear,time=d.time}
+    if #m.history>102 then table.remove(m.history,1) end
   end
   local turn=abs(d.steer or 0)
   local correcting=turn>.06 and (d.steer or 0)*(m.prev or 0)<0
@@ -32,7 +79,7 @@ function C.observe(m,d,c,dt)
   m.last=d.time
   local a=m.areas[cell] or {hits=0}
   if a.lap==d.lap and (not recovery or a.rescue==d.lap) then return end
-  if recovery then a.rescue=d.lap end
+  if recovery then a.rescue=d.lap missed(m,d,c,s) end
   a.lap,a.hits=d.lap,a.hits+1
   m.areas[cell]=a
   local gas,brake,down=0,0,false
@@ -44,8 +91,10 @@ function C.observe(m,d,c,dt)
   end
   local action=(c.spin or 0)>.09 and gas>.3 and 'traction' or down and 'down'
     or brake>.15 and 'entry' or 'turn'
+  m.clean=0
   for key,item in pairs(m.policies) do
-    if abs((s-item.at+m.length/2)%m.length-m.length/2)<max(60,c.v*3) then
+    if abs((s-item.at+m.length/2)%m.length-m.length/2)<max(60,c.v*3) or
+        (item.kind=='gas' and C.blocked(m,item)) then
       m.policies[key]=nil
     end
   end
@@ -62,7 +111,6 @@ function C.observe(m,d,c,dt)
       m.cells[key]={loss=loss,action=action,lap=d.lap}
     end
   end
-  m.clean=0
   for key,e in pairs(m.evidence) do
     if abs((s-e.at+m.length/2)%m.length-m.length/2)<e.range+reach then
       m.evidence[key]=nil
@@ -77,6 +125,11 @@ end
 function C.cross(m,valid)
   m.clean=valid and min(2,(m.clean or 0)+1) or 0
   if m.clean>=2 and not m.comparing then
+    for i=#m.approaches,1,-1 do
+      local a=m.approaches[i]
+      a.loss=a.loss*.80
+      if a.loss<.01 then table.remove(m.approaches,i) end
+    end
     for k,h in pairs(m.cells) do
       h.loss=h.loss*.88
       if h.loss<.005 then m.cells[k]=nil end

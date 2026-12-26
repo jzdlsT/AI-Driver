@@ -4,12 +4,13 @@ local L={}
 function L.open(storage,session,identity)
   local count=storage({serial=0},'driver051:archives:')
   local serial=count.serial+1
-  local layout={head='',last='',events=0,frames=0,laps=0}
+  local layout={head='',last='',events=0,frames=0,laps=0,blocks=0}
   for i=1,32 do layout['laps'..i]='' layout['events'..i]='' end
-  for i=1,16 do layout['clip'..i]='' end
+  for i=1,16 do layout['clip'..i]='' layout['control'..i]='' end
   local db=storage(layout,'driver051:archive'..(serial%8)..':')
   db.head=('AD51 %d session=%s %s'):format(serial,tostring(session),identity)
   db.events,db.laps,db.frames,db.last=0,0,0,''
+  db.blocks=0
   count.serial=serial
   return {db=db,id=serial,pre={}}
 end
@@ -32,7 +33,33 @@ function L.note(t,msg)
     end
   end
 end
+local function saveBlock(t)
+  if not t.block then return end
+  local db=t.db
+  db['control'..(1+db.blocks%16)]=table.concat(t.block,'\n')
+  db.blocks=db.blocks+1
+  t.block=nil
+end
+
+-- Separate from AD51 incident clips. The ordinal and activation ID
+-- distinguish old slots after a restart. Never use these rows for learning.
+local function control(t,d,c)
+  if not d.look or d.finishing or d.recovery or d.pit then return end
+  if not d.gasTest and c.v<35 then return end
+  if t.lastControl and d.time-t.lastControl<.09 then return end
+  t.lastControl=d.time
+  local cause=d.locked and 'lock' or c.assisted and 'assist'
+    or math.abs(d.beta or 0)>.03 and d.brake>0 and 'rotation'
+    or d.urgent and 'deficit' or d.filter~='none' and d.filter or d.limit or '-'
+  t.block=t.block or {('AD52 %d block=%d'):format(t.id,t.db.blocks)}
+  t.block[#t.block+1]=('B %.2f %.5f %.2f %.2f %.4f %.4f %.2f %.2f %.2f %.2f %.2f %.2f %.3f %.3f %.3f %.3f %.3f %.3f %s %s'):format(
+    d.time,c.s,c.v,d.look,d.yawTrim or 0,d.steer,d.reserve or 0,d.need052 or 0,d.measured or -99,
+    d.available052 or 0,d.force052 or 0,d.previewScale or 1,d.rawBrake or 0,d.brake,c.actualBrake or -1,
+    d.rawGas or 0,d.gas,c.actualGas or -1,cause,d.gasTest or '-')
+  if #t.block>=33 then saveBlock(t) end
+end
 function L.flush(t,reason)
+  saveBlock(t)
   local db=t.db
   if t.clip then
     db['clip'..(1+db.frames%16)]=table.concat(t.clip,'\n')
@@ -44,6 +71,7 @@ end
 function L.sample(t,d,c,clutch)
   if t.at and d.time-t.at<.05 and not t.trigger then return end
   t.at=d.time
+  control(t,d,c)
   local row=('Q %.3f %.5f %.2f %d %.0f %.2f %.3f %.3f %.3f %.2f %.2f %.2f %s'):format(
     d.time,c.s,c.v,c.gear,c.rpm or 0,clutch or 1,d.gas,d.brake,d.steer,
     d.error or 0,d.beta or 0,d.slip or 0,d.limit or '-')

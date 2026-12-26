@@ -5,7 +5,7 @@ local min,max,abs=math.min,math.max,math.abs
 local function dist(s,at,L) return (s-at+L/2)%L-L/2 end
 
 function M.accept(m,z)
-  if z.kind~='line' and z.kind~='up' and z.kind~='down' and z.kind~='rotate' then return end
+  if z.kind~='gas' and z.kind~='line' and z.kind~='up' and z.kind~='down' and z.kind~='rotate' then return end
   if z.kind=='up' and not z.threshold then return end
   local item={at=z.at,speed=z.speed,kind=z.kind,gear=z.gear,step=z.step,threshold=z.threshold}
   for key,a in pairs(m.policies) do
@@ -18,12 +18,29 @@ function M.accept(m,z)
   m.log(('repeat site=%s speed=%.2f change=%.4f'):format(z.key,z.speed,z.threshold or z.step))
 end
 
+-- Only reuse a twice-confirmed lift experiment with a comparable approach.
+-- Re-run all live load, braking and stability checks on every frame.
+function M.gas(d,c)
+  if not d.corner or not c.s or d.mixed or d.recovery or d.gap or d.changed or d.merging or d.dirty
+    or d.finishing or d.probe or (d.trials and d.trials.active) then return end
+  local m=d.corner
+  for _,a in pairs(m.policies) do
+    if a.kind=='gas' and a.gear==c.gear and abs(c.v-a.speed)<max(3,a.speed*.14) then
+      local x=dist(c.s*m.length,a.at,m.length)
+      if x> -a.speed*.25 and x<a.speed*1.25 then
+        a.x=x
+        return a
+      end
+    end
+  end
+end
+
 function M.gear(d,c)
   if not d.corner or not c.s or d.mixed or d.recovery then return end
   local m=d.corner
   local closest,best=math.huge
   for _,a in pairs(m.policies) do
-    if a.kind~='line' and a.gear==c.gear then
+    if a.kind~='line' and a.kind~='gas' and a.gear==c.gear then
       local x=dist(c.s*m.length,a.at,m.length)
       if x> -a.speed*.85 and x<a.speed*(a.kind=='down' and 3.8 or .6)
         and abs(c.v-a.speed)<max(4,a.speed*.25) and abs(x)<closest then
