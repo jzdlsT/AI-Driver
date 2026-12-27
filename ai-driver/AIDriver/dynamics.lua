@@ -2,6 +2,7 @@
 local M={}
 local Actions=require('./trial_actions')
 local Exit=require('./exit_response')
+local Axle=require('./axle_response')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
 local Approach=require('./approach')
@@ -119,6 +120,7 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
   -- Once committed, distribute the remaining braking work over the actual
   -- distance to the active constraint. Do not release at the first positive margin.
   local total=(v*v-q.corner)/(2*max(3,q.at))
+  d.entryDecel=max(0,total)
   local extra=(future^2-allowed)/(2*max(5,v*.32))
   local need=max(total-loss-engine,0)
   local strong=need>1.6 and q.at>travel+3
@@ -309,7 +311,7 @@ function M.step(d,c,dt,i,u)
   d.previewScale=d.corner and Corner.brakeScale(d.corner,c.s*t.length) or 1
   local n,k=bounds(d,c,i,u,ay,ax*d.previewScale,base,aero)
   local fn=t.policy=='rollout' and rollout or entry
-  d.force052,d.urgent,d.need052=0,false,0
+  d.force052,d.urgent,d.need052,d.entryDecel=0,false,0,nil
   d.available052,d.ax052,d.utilization=brake,ax,utilization
   local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine,dt)
   d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
@@ -328,6 +330,7 @@ function M.step(d,c,dt,i,u)
   d.gasTest=nil
   d.pedalTrial=false
   d.baseGas,d.exitRoom=nil,nil
+  d.carryRoom=base and b>0 and Axle.room(d,c,b,reserve) or 0
   if base and d.trials then
     local prior=power/d.thrust
     local offered=Exit.apply(d,c,g,prior,reserve,action)

@@ -20,7 +20,15 @@ local archive
 local function diagnostic(fn,...)
   if archive and not pcall(fn,archive,...) then archive=nil end
 end
+local trialSamples=0
 local function trialLog(s)
+  -- Limit only the text mirror. Scoring uses all samples in Trials.frame.
+  if s:sub(1,2)=='F ' then
+    trialSamples=trialSamples+1
+    if trialSamples>11000 or trialSamples%5~=1 then return end
+  elseif s:match('^health ') then
+    ac.log(('AD50 mirror samples=%d logged=%d stride=5'):format(trialSamples,math.min(2200,math.ceil(trialSamples/5))))
+  end
   diagnostic(Archive.note,s)
   ac.log('AD50 '..s)
 end
@@ -279,6 +287,7 @@ end)
 ac.onSessionStart(function()
   H.clear(hand)
   device=nil
+  trialSamples=0
   if loaded and Observer.resetBudget then Observer.resetBudget() end
   pending=nil
   if input then release('Session reset') end
@@ -386,7 +395,7 @@ local function start(fromPit,resuming)
   if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial060:'..id)
+    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial061:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
@@ -563,6 +572,7 @@ local function trialFrame(tests,d,c)
     offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
     forwardX=c.fx,forwardZ=c.fz,
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
+    driveLayout=t.vehicle.drive,carryRoom=d.carryRoom,
     drive=d.thrust,stop=d.stopping,drag=d.overrun,gasRoom=d.gasRoom,pedalTrial=d.pedalTrial,
     rawGas=d.rawGas,baseGas=d.baseGas,exitRoom=d.exitRoom,gasTest=d.gasTest,
     ffb=type(car.ffbFinal)=='number' and car.ffbFinal or nil,
@@ -1298,4 +1308,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.0')
+log('Ready 0.6.1')

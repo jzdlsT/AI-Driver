@@ -6,12 +6,14 @@ local X=require('./exploration')
 local Exit=require('./exit_response')
 local C=require('./corner_response')
 local R=require('./response')
+local Axle=require('./axle_response')
+local Repeat=require('./repeatability')
 local T={}
 local Local=require('./local_policy')
 local max,min,abs=math.max,math.min,math.abs
 local function limit(x,lo,hi) return max(lo,min(x,hi)) end
 local tolerances={speed=1.4,offset=.55,heading=.055,drift=.30,resolution=.035}
-local steps={exit=.22,line=.22,rotate=.035,corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
+local steps={carry=.55,exit=.22,line=.22,rotate=.035,corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
 local function log(t,fmt,...) t.log(fmt:format(...)) end
 
 -- A stored hint is only an invitation to repeat a trial, never permission
@@ -51,14 +53,17 @@ end
 
 local function learn(t,z,decision,r)
   local h=t.history[z.key]
+  if decision~='recheck' then h.small=nil end
   if decision=='unknown' then h.wins=0 return end
   h.visits=h.visits+1
-  if decision=='retest' then
+  if decision=='recheck' then
+    h.wins=0
+  elseif decision=='retest' or decision=='confirmed' then
     local proposal=z.threshold or z.step
     if h.proposal and abs(h.proposal-proposal)>.0001 then h.wins=0 end
     h.proposal=proposal
     h.wins=h.wins+1
-    if h.wins>=2 then
+    if h.wins>=2 or decision=='confirmed' then
       -- Probe farther on the next comparison, still versus the original.
       if z.kind=='corner' and t.corner then C.confirm(t.corner,z) end
       if t.corner then
@@ -87,6 +92,10 @@ local function result(t,z)
   for j=1,3 do
     local a,c,b=z.passes[1][j],z.passes[2][j],z.passes[3][j]
     r=E.compare(a,c,b,tolerances)
+    if r.reason~='extend-window' then
+      Repeat.check(t.history[z.key],z,r)
+      if r.count then log(t,'replica site=%s n=%d net=%.5f result=%s',z.key,r.count,r.net,r.decision) end
+    end
     log(t,'score round=%d site=%s span=%.1f ref1=%.4f trial=%.4f ref2=%.4f gain=%s decision=%s reason=%s band=%s',
       t.round,z.key,a.span,a.seconds or -1,c.seconds or -1,b.seconds or -1,
       r.gain and ('%.4f'):format(r.gain) or 'NA',r.decision,r.reason or (r.decision=='unresolved' and 'within-noise' or '-'),
@@ -113,6 +122,8 @@ end
 
 local function summary(t,why)
   local m=t.short
+  log(t,'axle reason=%s ready=%d front=%d rear=%d releaseRoom=%d trial=%d reused=%d',
+    why,t.sensed or 0,t.push or 0,t.rotation or 0,t.roomCount or 0,t.carry or 0,t.carryReuse or 0)
   log(t,'response reason=%s fullLimited=%d eligible=%d trial=%d reused=%d',
     why,t.limited or 0,t.eligible or 0,t.tested or 0,t.reused or 0)
   log(t,'explore reason=%s windows=%d mae=%.3f pedalTrials=%d changed=%d blocked=%d partial=%d',
@@ -125,9 +136,16 @@ end
 -- A local guard changes that comparison. Other non-overlapping trials still
 -- have to match their own measured entry and exit states.
 function T.invalidate(t,at)
+  for _,h in pairs(t.history) do
+    if h.small and abs((at-h.small.at+t.length/2)%t.length-t.length/2)<max(100,h.small.span) then
+      h.small=nil
+    end
+  end
   for _,z in ipairs(t.zones) do
     local x=(at-z.start)%t.length
     if z.phase<=3 and (x<z.total+100 or x>t.length-60) then
+      local h=t.history[z.key]
+      if h then h.small,h.wins=nil,0 end
       if t.active==z then fault(t,z) t.active=nil end
       z.cancelled,z.phase,z.frames,z.baseline=true,4,nil,nil
       log(t,'cancel round=%d site=%s reason=local-guard loss=NA',t.round,z.key)
@@ -141,6 +159,7 @@ function T.abort(t,why)
     log(t,'pause end reason=%s seconds=%.3f',t.pauseReason,t.pauseAge)
     t.pauseReason,t.paused=nil,false
   end
+  for _,h in pairs(t.history) do h.small,h.wins=nil,0 end
   local severe=why=='rescue' or why=='spin' or why=='invalid-lap'
   for _,z in ipairs(t.zones) do
     -- A fault after a finished window invalidates its comparison without
@@ -245,6 +264,7 @@ local function schedule(t,model)
   end
   t.selected=t.selected+#t.zones
   log(t,'discovery selected=%d source=%s',#t.zones,partial and 'partial' or 'full')
+  t.fixedSteering=Axle.snapshot(t)
   t.model=assert(R.decode(R.encode(model)))
   for _,z in ipairs(t.zones) do
     local sign=z.kind=='line' and z.gear==2 and -1 or 1
@@ -326,6 +346,10 @@ local function finishPass(t,z)
   X.effect(z)
   if z.phase==2 and z.effect then
     X.record(t.short,z,t.history[z.key],t.log)
+    if z.cue then
+      local a=z.cue
+      log(t,'axle site=%s front=%.3f rear=%.3f transfer=%.3f',z.key,a.front,a.rear,a.transfer)
+    end
     if z.kind=='exit' then
       log(t,'response site=%s evidence=%d weight=%.3f accel=%.3f unwind=%.4f yaw=%s prior=%.3f sent=%.3f',
         z.key,z.n or 0,z.weight or 0,z.accel or 0,z.unwind or 0,
@@ -360,6 +384,9 @@ local function observe(t,f)
     t.limited=(t.limited or 0)+1
     if (f.exitRoom or 0)>.02 then t.eligible=(t.eligible or 0)+1 end
   end
+  if (f.carryRoom or 0)>.04 then t.roomCount=(t.roomCount or 0)+1 end
+  if f.gasTest=='carry' then t.carry=(t.carry or 0)+1 end
+  if f.gasTest=='carry-reuse' then t.carryReuse=(t.carryReuse or 0)+1 end
   if f.gasTest=='exit' then t.tested=(t.tested or 0)+1 end
   if f.gasTest=='exit-reuse' then t.reused=(t.reused or 0)+1 end
   if f.forecast then t.usable=t.usable+1 end
@@ -407,6 +434,9 @@ function T.frame(t,f)
           t.stage=({'参考','试探','复核'})[z.phase]
         end
         if z.frames then
+          if z.phase==2 and f.gasTest==z.kind and t.feedback and t.feedback.axles and t.feedback.axles.ready then
+            z.cue=t.feedback.axles
+          end
           if z.phase==2 and z.kind=='exit' and f.gasTest=='exit' and t.feedback then
             z.n=(z.n or 0)+1
             local w=t.feedback
@@ -435,7 +465,7 @@ function T.prepare(t,d,c)
   local z=t.active
   if not z or z.phase~=2 or t.disabled or t.paused or not t.ready or C.blocked(t.corner,z) then return end
   local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
-  local duration=({exit=1.25,line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
+  local duration=({carry=.85,exit=1.25,line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
   if x< -min(z.lead*.75,z.speed*((z.kind=='corner' or z.kind=='line') and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end
   z.x=x
   d.probe=z

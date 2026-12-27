@@ -1,5 +1,6 @@
 -- Short-lived control history, separate from the engineering trial gate.
 -- No world coordinates, tyre data or reference speed in the response estimate.
+local Axle=require('./axle_response')
 local M={}
 local min,max,abs=math.min,math.max,math.abs
 local function unit(x) return min(1,max(0,x)) end
@@ -17,7 +18,7 @@ function M.observe(t,f)
     t.recent=a
   end
   a[#a+1]={time=f.time,v=v,gear=f.gear,steer=f.steer,gas=f.gas,brake=f.brake,ffb=f.ffb,
-    fx=f.forwardX,fz=f.forwardZ,offset=f.offset}
+    rpm=f.rpm,trial=f.pedalTrial or f.gasTest~=nil,fx=f.forwardX,fz=f.forwardZ,offset=f.offset}
   while #a>1 and f.time-a[1].time>.48 do table.remove(a,1) end
   local first=a[1]
   local dt=f.time-first.time
@@ -54,7 +55,14 @@ function M.observe(t,f)
       first.fx*f.forwardX+first.fz*f.forwardZ)/dt
   end
   if first.offset and f.offset then drift=(abs(f.offset)-abs(first.offset))/dt end
-  t.feedback={time=f.time,gear=f.gear,steer=f.steer,accel=accel,unwind=open,yaw=yaw,drift=drift,
+  local axles=Axle.observe(t,f,a,yaw,accel,reverse)
+  if axles.ready then
+    weight=weight*axles.room
+    t.sensed=(t.sensed or 0)+1
+    if axles.front>.45 then t.push=(t.push or 0)+1 end
+    if axles.rear>.35 then t.rotation=(t.rotation or 0)+1 end
+  end
+  t.feedback={span=dt,axles=axles,time=f.time,gear=f.gear,steer=f.steer,accel=accel,unwind=open,yaw=yaw,drift=drift,
     released=pressure-f.brake,weight=unit(weight),mean=mean}
 end
 

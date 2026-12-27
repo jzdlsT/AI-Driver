@@ -85,10 +85,10 @@ function X.rank(z,f,h,quality)
   z.prediction=q.accel
   z.uncertainty=q.uncertainty
   -- Round order only breaks near ties. Failed interventions lose priority.
-  return -10*score+min(4,denied)*5+z.rank*.009-(h and h.wins==1 and 100 or 0)
+  return -10*score+min(4,denied)*5+z.rank*.009-(h and (h.wins==1 or h.small) and 100 or 0)
 end
 
-local pedals={exit=true,gas=true,light=true,build=true,peak=true,joint=true,point=true,release=true}
+local pedals={carry=true,exit=true,gas=true,light=true,build=true,peak=true,joint=true,point=true,release=true}
 local function signed(z,f)
   if z.kind=='gas' or z.kind=='exit' then return f.gas,f.observedGas end
   local sign=(z.kind=='build' or z.kind=='joint') and 1 or -1
@@ -116,8 +116,12 @@ function X.effect(z)
   local cover,responses,cmd,real=0,0,0,0
   local lastCommand,lastRequest
   local lifted=0
+  local previousFrame
+  local prev,area,actualArea=nil,0,0
   for _,f in ipairs(z.frames) do
     local x=offset(f)
+    if prev and prev.frame~=previousFrame then prev=nil end
+    previousFrame=f
     if f.pedalTrial then lastRequest=f.time end
     local affected=f.pedalTrial==nil or lastRequest and f.time-lastRequest<=.20
     if affected and x>=-z.speed*.85 and x<=width and pos(f)>=0 then
@@ -127,6 +131,7 @@ function X.effect(z)
       local dx=pos(b)-pos(a)
       if dx>0 and d>=pos(a) and d<=pos(b) and f.gear==a.gear and f.gear==b.gear
           and f.gear>0 and not f.interrupted and not a.interrupted and not b.interrupted
+          and (z.kind~='carry' or (f.gear==z.gear and max(a.gas,b.gas,f.gas)<.02))
           and ((z.kind~='gas' and z.kind~='exit') or (f.gear==z.gear and max(a.brake,b.brake,f.brake)<.02)) then
         local u=(d-pos(a))/dx
         local ca,va=signed(z,a)
@@ -138,7 +143,15 @@ function X.effect(z)
           cmd=cmd+effort
           real=real+seen
           evidence.n=evidence.n+1
-          if effort>.012 then
+          if z.kind=='carry' then
+            if prev and f.time>prev.time and f.time-prev.time<=.15 then
+              local dt=(f.time-prev.time)*.5
+              area=area+dt*(effort+prev.command)
+              actualArea=actualArea+dt*(seen+prev.actual)
+            end
+            prev={frame=f,time=f.time,command=effort,actual=seen}
+          end
+          if (z.kind=='carry' and f.pedalTrial and effort>.005) or (z.kind~='carry' and effort>.012) then
             cover=cover+1
             lastCommand=f.time
             if f.gasTest=='exit' and f.baseGas and f.gas>f.baseGas+.005
@@ -154,6 +167,15 @@ function X.effect(z)
   evidence.command=cmd/max(1,evidence.n)
   evidence.actual=real/max(1,evidence.n)
   evidence.applied=evidence.n>=3 and cover>=2 and responses>=2 and cmd>.035 and real>max(.025,cmd*.20)
+  if z.kind=='carry' then
+    -- For tapered pressure, require sustained signed area (pedal seconds)
+    -- as well as several matched commands and actuator observations.
+    evidence.area,evidence.actualArea=area,actualArea
+    evidence.applied=cover>=3 and responses>=3 and area>.0035 and actualArea>max(.0025,area*.20)
+    evidence.cause=evidence.applied and 'observed' or evidence.n<3 and 'unmatched'
+      or (cover<3 or area<=.0035) and 'filtered' or 'no-response'
+    return
+  end
   if z.kind=='exit' and lifted<2 then
     evidence.applied,evidence.cause=false,evidence.n<3 and 'unmatched' or 'filtered'
     return
@@ -176,6 +198,9 @@ function X.record(m,z,h,log)
     m.blocked=m.blocked+1
     h.blocked=(h.blocked or 0)+1
     z.used=nil
+  end
+  if e.area then
+    log(('release site=%s commandSeconds=%.5f actualSeconds=%.5f'):format(z.key,e.area,e.actualArea))
   end
   log(('effect site=%s samples=%d cmd=%.4f actual=%.4f reason=%s requested=%s'):format(
     z.key,e.n,e.command,e.actual,e.cause,tostring(changed)))

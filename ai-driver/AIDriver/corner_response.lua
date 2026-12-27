@@ -94,7 +94,7 @@ function C.observe(m,d,c,dt)
   m.clean=0
   for key,item in pairs(m.policies) do
     if abs((s-item.at+m.length/2)%m.length-m.length/2)<max(60,c.v*3) or
-        ((item.kind=='gas' or item.kind=='exit') and C.blocked(m,item)) then
+        ((item.kind=='gas' or item.kind=='exit' or item.kind=='carry') and C.blocked(m,item)) then
       m.policies[key]=nil
     end
   end

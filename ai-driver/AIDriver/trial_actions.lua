@@ -1,5 +1,6 @@
 -- Local experimental perturbations. Inputs are the existing controller
 -- proposals, never a stored speed curve. Protection and slew limits follow.
+local Axle=require('./axle_response')
 local P={}
 local R=require('./response')
 local min,max,abs=math.min,math.max,math.abs
@@ -13,7 +14,16 @@ end
 function P.pedals(z,d,c,g,b,reserve,brake)
   if not z or c.pit or d.locked or d.finishing or c.override then return g,b end
   local x=z.x/z.speed
-  if z.kind=='light' and b>0 and b<.28 and reserve>0 and (d.utilization or 0)<1 and x>-.25 then
+  if z.kind=='carry' then
+    if x<-.15 or x>.85 or z.gear~=c.gear or g>0 then return g,b end
+    local room=Axle.room(d,c,b,reserve)
+    local delta=room*min(1,z.step)*math.sin(math.pi*(x+.15))^.5
+    if delta>.0001 then
+      b=b-delta
+      z.used=true
+      d.gasTest=d.probe==z and 'carry' or 'carry-reuse'
+    end
+  elseif z.kind=='light' and b>0 and b<.28 and reserve>0 and (d.utilization or 0)<1 and x>-.25 then
     b=b*(1-min(1,z.step))
     z.used=true
   elseif (z.kind=='build' or z.kind=='joint') and b>.04 and x>-.35 and x<1.35 then

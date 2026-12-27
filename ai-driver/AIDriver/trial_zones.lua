@@ -25,7 +25,7 @@ end
 local function overlaps(a,b,L)
   return (a.start-b.start)%L<b.total+12 or (b.start-a.start)%L<a.total+12
 end
-local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak','exit'}
+local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak','exit','carry'}
 function Z.pick(rows,L,round,history,partial,allowed)
   local sites,chosen={},{}
   local priority={}
@@ -51,7 +51,7 @@ function Z.pick(rows,L,round,history,partial,allowed)
     local h=history[key]
     if h and h.adopted then return end
     local rank=priority[kind]*10-quality
-    if h and h.wins==1 then rank=rank-100 end
+    if h and (h.wins==1 or h.small) then rank=rank-100 end
     if h then rank=rank+min(7,h.visits) end
     local candidate={start=(f.distance-lead)%L,length=L,span=span,pad=pad,
       total=span+pad,lead=lead,kind=kind,gear=gear,at=f.distance,key=key,
@@ -85,6 +85,17 @@ function Z.pick(rows,L,round,history,partial,allowed)
           if f.shock or (sign==1 and f.right<.12 or sign==-1 and -f.left<.12) then sign=-sign end
           offer(i,'line',sign==1 and 1 or 2,min(5,steer*15))
         end
+      end
+      -- Locate a measurable taper. tail() already checks the eventual
+      -- return to power, including long bends and linked corners.
+      if (f.carryRoom or 0)>.04 and f.forecast and not f.interrupted then
+        local n=0
+        for j=i,min(#rows,i+14) do
+          local q=rows[j]
+          if q.time-f.time>.7 or q.gear~=f.gear or q.interrupted or q.gas>.02 then break end
+          if (q.carryRoom or 0)>.04 then n=n+1 end
+        end
+        if n>=3 then offer(i,'carry',f.gear,6+min(4,n*.5)) end
       end
       -- Full upstream request: test the combined-load estimate separately.
       if (f.exitRoom or 0)>.02 and f.filter=='combined' and not f.interrupted

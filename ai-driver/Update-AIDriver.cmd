@@ -1,9 +1,9 @@
 @echo off
 setlocal
 if exist "%USERPROFILE%\anaconda3\python.exe" (
-  "%USERPROFILE%\anaconda3\python.exe" "%~dp0update_060.py" %*
+  "%USERPROFILE%\anaconda3\python.exe" "%~dp0update_061.py" %*
 ) else (
-  python "%~dp0update_060.py" %*
+  python "%~dp0update_061.py" %*
 )
 if errorlevel 1 (
   echo Update not completed. Check the error above.

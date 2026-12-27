@@ -4,6 +4,8 @@ A modular AI racing driver designed to learn from human-accessible sensory input
 
 **Development status** · The current offline prototype still uses simulator telemetry for navigation and safety checks. Training and racing with only information available to human drivers remains a research goal.
 
+[0.6.1 离线开发包](reports/033-前后轴响应与松刹复核.md)分别估计前后轴响应，试探提前松刹，复核可重复的小收益。离线对照尚未证明提速，待实机验收。
+
 [0.6.0 离线开发包](reports/031-弯中反馈与出弯试探.md)新增弯中反馈与出弯限油试验，改进低油门失联检测及宽弯出站。[首次十圈实测](reports/032-末弯主动试探实测.md)验证了补油动作，尚未验证可复用的提速收益。
 
 [0.5.4 离线开发包](reports/029-驾驶舱主动学习修复.md)修复驾驶舱误暂停，新增采样告警及复测。合成短测恢复主动试探，平均圈速仍有回退。[第 030 期实测](reports/030-末弯与前后轴抓地力.md)确认主动试探恢复，尚未证实提速。
