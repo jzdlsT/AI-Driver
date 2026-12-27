@@ -386,7 +386,7 @@ local function start(fromPit,resuming)
   if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial051:'..id)
+    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial053:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
@@ -562,6 +562,10 @@ local function trialFrame(tests,d,c)
     left=a.freeLo,right=a.freeHi,shock=d.wheelShock,
     offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
+    drive=d.thrust,stop=d.stopping,drag=d.overrun,gasRoom=d.gasRoom,pedalTrial=d.pedalTrial,
+    ffb=type(car.ffbFinal)=='number' and car.ffbFinal or nil,
+    interrupted=d.shift~=nil or c.disconnected or c.assisted or c.out>0 or c.override
+      or d.merging or d.resumeTime~=nil or (input.clutch or 1)<.95,
     observedBrake=c.actualBrake,limit=d.limit or '-',filter=d.filter or '-'})
 end
 
@@ -709,6 +713,8 @@ local function tick(dt)
     local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and 'clock-gap'
       or d.shiftFault and 'gearbox' or c.override and 'takeover'
       or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
+    t.paused=stop~=nil
+    if t.paused or d.pit or d.dirty or d.recovery then t.short.pending=nil end
     if stop and (t.ready or stop=='finish' or stop=='profile' or stop=='takeover') then experiment(d,Trials.abort,stop)
     elseif t.ready and not d.recovery and not d.dirty then experiment(d,Trials.prepare,d,c) end
   end
@@ -734,6 +740,7 @@ local function tick(dt)
     if failed then d.probe=nil experiment(d,Trials.abort,failed) end
   end
   if d.gap then
+    if d.trials then d.trials.short.pending=nil end
     event(('reacquired dt=%.3f metres=%.1f verified=%s'):format(d.gap.seconds,d.gap.metres,tostring(d.gap.verified)))
     d.gap=nil
   end
@@ -859,7 +866,8 @@ local function tick(dt)
     if alpha>=1 then d.resumeTime=nil end
   end
   if track.dash then instrument(d,c) end
-  if d.trials and d.trials.ready and not d.trials.disabled then
+  if d.trials and not d.trials.disabled and not d.trials.paused and not d.pit
+      and not d.recovery and not d.finishing and not d.mixed and not d.dirty and not c.override then
     experiment(d,trialFrame,d,c)
   end
   if car.gas>.05 then d.hasGas=true end
@@ -1287,4 +1295,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.5.2')
+log('Ready 0.5.3')

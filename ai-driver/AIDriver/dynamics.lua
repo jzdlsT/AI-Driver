@@ -312,16 +312,33 @@ function M.step(d,c,dt,i,u)
   d.available052,d.ax052,d.utilization=brake,ax,utilization
   local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine,dt)
   d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
+  -- Check opportunity on the unmodified proposal. This shadow request
+  -- cannot mutate a live experiment, actuators, or any driver state.
+  d.gasRoom=nil
+  if d.trials and d.trials.ready and not d.trials.disabled then
+    d.gasRoom=0
+    if b==0 and g<.99 and c.gear>0 and power/d.thrust>g then
+      local shadow={kind='gas',gear=c.gear,speed=max(1,c.v),x=0,step=1}
+      local raised=Actions.pedals(shadow,d,c,g,b,reserve,brake)
+      d.gasRoom=max(0,min(raised,power/d.thrust)-g)
+    end
+  end
   local action=d.probe or (base and Local.gas(d,c))
   d.gasTest=nil
+  d.pedalTrial=false
   if action then
-    local original,used=g,action.used
+    local original,originalBrake,used=g,b,action.used
     g,b=Actions.pedals(action,d,c,g,b,reserve,brake)
+    d.pedalTrial=action==d.probe and (g~=original or b~=originalBrake or
+      (action.kind=='point' or action.kind=='joint') and action.used==true)
+    if action.kind=='gas' and g==original and not action.used then
+      action.denied=action.denied or (b>0 and 'braking' or c.assisted and 'assist' or 'no-margin')
+    end
     if g>original then
       -- A lift test changes only the preview proposal, never grip limits.
       if min(g,power/d.thrust)>original+.0001 then
         d.gasTest=d.probe and 'trial' or 'reuse'
-      else action.used=used end
+      else action.used=used action.denied='combined' end
     end
   end
   d.filter='none'

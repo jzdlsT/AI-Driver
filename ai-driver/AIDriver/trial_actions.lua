@@ -30,12 +30,26 @@ function P.pedals(z,d,c,g,b,reserve,brake)
     -- Earlier release only while the forecast still has room.
     local weight=min(1,abs(d.steer)*10)*min(1,reserve/2)
     if weight>.02 then b=b*(1-z.step*weight) z.used=true end
-  elseif z.kind=='gas' and b==0 and g>0 and g<.99 and x>-.25
+  elseif z.kind=='gas' and b==0 and g>=0 and g<.99 and x>-.25
       and x<1.25 and z.gear==c.gear and not d.committed and not d.gap
       and (c.out or 0)==0 and not c.disconnected and not d.mixed and not d.merging
       and (d.slip or 0)<1 and abs(d.error or 0)<.85 and (d.diverging or 0)<.5
       and reserve>0 and c.spin<.09 and not c.assisted and abs(d.beta or 0)<.04 then
-    local new=min(1,g+z.step*min(1,reserve*2))
+    if d.shift or d.dirty or d.resumeTime or d.shiftFault or d.recovery or (d.release or 0)>0
+      or (c.actualBrake or 0)>.02 or (d.brake or 0)>.02 then
+      z.denied='transition' return g,b
+    end
+    local step=z.step
+    if g<=.02 then
+      if not d.thrust or not d.utilization or not d.previewScale
+          or d.previewScale<1 or d.utilization>=1 or (d.rawBrake or 0)>0
+          or (d.need052 or 0)>1.6 or (d.gapTime or 0)>0 then
+        z.denied='coast-guard' return g,b
+      end
+      -- Limit incremental acceleration to the recoverable margin.
+      step=min(step,reserve*math.sqrt(1-d.utilization^2)/max(.1,d.thrust))
+    end
+    local new=min(1,g+step*min(1,reserve*2))
     if new>g+.0001 then g=new z.used=true end
   end
   return g,b

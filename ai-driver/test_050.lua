@@ -67,6 +67,8 @@ near(brake(z,.25,2),.25)
 d.locked=nil
 z=trial('joint',.2) z.x=-2
 assert(P.preview(z,.5)<.5 and brake(z,.34,2)>.34)
+assert(P.pedals(trial('gas',1),d,c,.5,0,2,10)==.5) -- still braking
+d.brake=0
 assert(P.pedals(trial('gas',1),d,c,.5,0,2,10)==1)
 c.spin=.15
 assert(P.pedals(trial('gas',1),d,c,.5,0,2,10)==.5)
@@ -131,7 +133,8 @@ local function stint(disrupt)
   local clock=0
   for lap=1,4 do
     for j=0,499 do
-      local f=rows[j+1]
+      local f={}
+      for key,value in pairs(rows[j+1]) do f[key]=value end
       local active=session.active
       local candidate=lap==3 and j>65 and j<95
       clock=clock+(candidate and .095 or .1)
@@ -139,7 +142,11 @@ local function stint(disrupt)
       f.rpm,f.observedGas,f.observedBrake,f.limit,f.filter=5000,f.gas,f.brake,'-','-'
       if active and active.phase==2 then
         T.prepare(session,d,{s=j/500})
-        if d.probe and j==65 then assert(brake(d.probe,.14,2)>.14) end
+        if d.probe and j>=65 and j<=69 then
+          f.brake=brake(d.probe,.14,2)
+          assert(f.brake>.14)
+          f.observedBrake=f.brake
+        end
       end
       T.frame(session,f)
     end

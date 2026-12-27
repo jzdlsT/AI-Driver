@@ -3,8 +3,12 @@ local pi=math.pi
 local suite=arg and arg[1]=='compare'
 local tight=suite and arg[2]=='tight'
 local r,straight=tight and 38 or 63,tight and 210 or 380
+if suite and arg[2]=='holdout' then r,straight=51,305 end
+if suite and arg[2]=='blind' then r,straight=46,433 end
 if suite then
   if arg[3]=='low' then plant050={drive=.68,brake=9,grip=.83,aero=0,fade=.26}
+  elseif arg[3]=='blind' then plant050={drive=1.15,brake=11,grip=.91,aero=.001,fade=.19}
+  elseif arg[3]=='mid' then plant050={drive=.91,brake=12,grip=.95,aero=.0007,fade=.15}
   else plant050={drive=1.28,brake=15,grip=1.06,aero=.0016,fade=.08} end
 end
 length=2*(straight+pi*r)
@@ -49,6 +53,7 @@ local function test(freeze)
     ac.log=function(msg)
       local ms=msg:match('CROSS count=%d+ valid=true ACms=(%d+)')
       if ms then timed[#timed+1]=tonumber(ms) end
+      if arg and arg[5]=='audit' and (msg:find('^AD50 explore ') or msg:find('^AD50 effect ') or msg:find('^AD50 score ')) then print(msg) end
       if arg and arg[5]=='trace' and (msg:find('^AD50 guard ') or msg:find('^AIDriver | RUN') or msg:find('brake start')) then print(msg) end
       if msg:find('^AD50 guard ') then guards=guards+1 end
       if msg:find('shift timeout') or msg:find('journal unavailable') then failures=failures+1 end
@@ -70,6 +75,7 @@ local function test(freeze)
     local sum=0
     for _,ms in ipairs(timed) do sum=sum+ms end
     print('RESULT',arg[2],arg[3],arg[4],#timed,sum/math.max(1,#timed),guards,failures,scores,faults)
+    print('BUDGET',table.concat(timed,','),guards,failures,faults)
     assert(#timed==runs-1 and failures==0 and faults==0 and trainingResult)
     if freeze then assert(frames==0 and scores==0) end
     return

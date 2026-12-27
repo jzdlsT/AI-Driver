@@ -2,6 +2,7 @@
 -- model, the pace profile, or a human-input-only driver. No simulator API.
 local E=require('./interval')
 local Z=require('./trial_zones')
+local X=require('./exploration')
 local C=require('./corner_response')
 local R=require('./response')
 local T={}
@@ -16,7 +17,7 @@ local function log(t,fmt,...) t.log(fmt:format(...)) end
 -- to promote a driver. Do not resume an unfinished bracket in another stint.
 function T.new(length,context,logger,store)
   local t={length=length,context=context,log=logger,store=store,round=0,
-    history={},rows={},zones={},faults=0,stage='标定',clock=nil}
+    history={},rows={},zones={},short=X.new(),faults=0,stage='标定',clock=nil}
   -- Short stints must not always restart with the same experiment.
   -- Carry only the completed schedule index. Wins are session-local.
   if store and type(store.cursor)=='number' and store.cursor>=0 and store.cursor<1000000 then
@@ -45,7 +46,7 @@ local function save(t)
   if #parts<=512 then t.store.hints=table.concat(parts) end
 end
 
-local function learn(t,z,decision)
+local function learn(t,z,decision,r)
   local h=t.history[z.key]
   if decision=='unknown' then h.wins=0 return end
   h.visits=h.visits+1
@@ -65,12 +66,12 @@ local function learn(t,z,decision)
       h.wins=0
     end
   elseif decision=='failed' or decision=='slower' then
-    h.step=h.step*.5
+    h.step=r and X.next(h,z,r) or h.step*.5
     h.wins=0
     if z.kind=='up' or z.kind=='line' then h.step=-h.step end
   elseif decision=='unresolved' then
     h.wins=0
-    h.step=h.step*1.2
+    h.step=X.next(h,z,r)
   end
   local scale=steps[z.kind]
   h.step=limit(abs(h.step),scale/32,scale*4)*(h.step<0 and -1 or 1)
@@ -88,7 +89,22 @@ local function result(t,z)
       r.gain and ('%.4f'):format(r.gain) or 'NA',r.decision,r.reason or '-')
     if r.reason~='extend-window' then break end
   end
-  learn(t,z,r.decision)
+  learn(t,z,r.decision,r)
+end
+
+-- A requested pedal change alone cannot establish blame for a failure.
+local function fault(t,z)
+  if z.phase~=2 or not z.used or not z.frames or not z.travel
+      or z.travel>z.lead+max(60,z.speed*2) then return end
+  X.effect(z)
+  if z.effect then X.record(t.short,z,t.history[z.key],t.log) end
+  if z.used then learn(t,z,'failed') end
+end
+
+local function summary(t,why)
+  local m=t.short
+  log(t,'explore reason=%s windows=%d mae=%.3f pedalTrials=%d changed=%d blocked=%d partial=%d',
+    why,m.samples,m.error/max(1,m.samples),m.attempts,m.executed,m.blocked,m.partial)
 end
 
 -- A local guard changes that comparison. Other non-overlapping trials still
@@ -97,9 +113,8 @@ function T.invalidate(t,at)
   for _,z in ipairs(t.zones) do
     local x=(at-z.start)%t.length
     if z.phase<=3 and (x<z.total+100 or x>t.length-60) then
-      if t.active==z then t.active=nil end
-      if z.phase==2 and z.used then learn(t,z,'failed') end
-      z.cancelled,z.phase,z.frames=true,4,nil
+      if t.active==z then fault(t,z) t.active=nil end
+      z.cancelled,z.phase,z.frames,z.baseline=true,4,nil,nil
       log(t,'cancel round=%d site=%s reason=local-guard loss=NA',t.round,z.key)
     end
   end
@@ -111,10 +126,26 @@ function T.abort(t,why)
   for _,z in ipairs(t.zones) do
     -- A fault after a finished window invalidates its comparison without
     -- blaming a distant action for an unrelated mistake.
-    if z.phase==2 and z.used and severe then learn(t,z,'failed') end
+    if severe and t.active==z then
+      fault(t,z)
+    end
     log(t,'cancel round=%d site=%s phase=%d touched=%s reason=%s loss=NA',
       t.round,z.key,z.phase,tostring(z.used==true),why)
   end
+  -- Preserve hypotheses, never scores or a partial pass as a reference.
+  -- Drop the tail where the failure may have started. The next attempt
+  -- must collect a complete new reference with a clean entry.
+  t.prefix=nil
+  if severe and #t.rows>3 then
+    local safe=Z.pick(t.rows,t.length,t.round+1,t.history,true,
+      function(z) return not C.blocked(t.corner,z) end)
+    if #safe>0 then
+      t.prefix=safe
+      t.short.partial=t.short.partial+#safe
+    end
+  end
+  t.short.pending,t.warmAt=nil,nil
+  summary(t,why)
   if severe then t.faults=t.faults+1 end
   if severe and #t.zones>0 then save(t) end
   t.active,t.model,t.zones,t.rows,t.ready,t.prev=nil,nil,{},{},false,nil
@@ -124,6 +155,7 @@ function T.abort(t,why)
     t.stage='稳定复核'
   end
   if why=='profile' or why=='finish' or why=='takeover' then
+    t.prefix=nil
     t.disabled=true
     t.stage='基线'
   end
@@ -139,7 +171,10 @@ local function schedule(t,model)
       if h.adopted and not t.corner.policies[key] then h.adopted=nil end
     end
   end
-  t.zones=Z.pick(t.rows,t.length,t.round,t.history)
+  local partial=t.prefix and #t.rows==0
+  t.zones=partial and t.prefix or Z.pick(t.rows,t.length,t.round,t.history,false,
+    function(z) return not C.blocked(t.corner,z) end)
+  t.prefix=nil
   for i=#t.zones,1,-1 do
     if C.blocked(t.corner,t.zones[i]) then table.remove(t.zones,i) end
   end
@@ -147,7 +182,13 @@ local function schedule(t,model)
   t.model=assert(R.decode(R.encode(model)))
   for _,z in ipairs(t.zones) do
     local sign=z.kind=='line' and z.gear==2 and -1 or 1
-    local h=t.history[z.key] or {step=steps[z.kind]*sign,wins=0,visits=0}
+    local scale=z.confidence and (.5+.5*z.confidence) or 1
+    if z.kind=='down' then scale=1 end
+    local h=t.history[z.key] or {step=steps[z.kind]*sign*scale,wins=0,visits=0}
+    if z.priority then
+      log(t,'explore site=%s source=%s priority=%.4f predicted=%.3f uncertainty=%.3f',
+        z.key,partial and 'partial' or 'full',z.priority,z.prediction,z.uncertainty)
+    end
     t.history[z.key]=h
     z.phase,z.step,z.passes=1,h.step,{}
     log(t,'zone round=%d site=%s start=%.2f span=%.2f extra=%.2f at=%.2f step=%.5f',
@@ -165,6 +206,7 @@ function T.cross(t,model,valid,remaining)
     C.cross(t.corner,valid)
     t.corner.comparing=false
   end
+  summary(t,valid and 'valid' or 'incomplete')
   if t.cooldown then
     t.cooldown=valid and t.cooldown-1 or 2
     if t.cooldown>0 then return end
@@ -173,6 +215,8 @@ function T.cross(t,model,valid,remaining)
   end
   if not t.ready then
     t.ready,t.rows,t.prev=true,{},nil
+    t.short.pending=nil
+    if t.prefix and (not remaining or remaining>=3) then schedule(t,model) end
     return
   end
   if not valid then T.abort(t,'invalid-lap') return end
@@ -193,6 +237,8 @@ function T.cross(t,model,valid,remaining)
 end
 
 local function finishPass(t,z)
+  X.effect(z)
+  if z.phase==2 and z.effect then X.record(t.short,z,t.history[z.key],t.log) end
   local pass={context=t.context..'/'..t.round..'/'..z.key,
     action=z.phase==2 and 'trial' or 'reference',frames=z.frames,outcome='ok'}
   if z.phase==2 and not z.used then pass.outcome='inactive' end
@@ -214,7 +260,16 @@ end
 -- Samples include both requested and actual pedals. A frame before each
 -- gate is retained for interpolation. Never synthesize an absent heading.
 function T.frame(t,f)
-  if t.disabled or not t.ready then return end
+  if t.disabled then return end
+  -- Warm-up and regrouping can inform short predictions but cannot act
+  -- as a clean comparison lap. Sampling is independent of the render rate.
+  if not t.ready then
+    if not t.warmAt or f.time-t.warmAt>=.05 then
+      X.observe(t.short,f)
+      t.warmAt=f.time
+    end
+    return
+  end
   local p=t.prev
   if p then
     local dt=f.time-p.time
@@ -240,6 +295,7 @@ function T.frame(t,f)
       end
     end
   end
+  X.observe(t.short,f)
   if #t.rows>=12000 then T.abort(t,'overflow') return end
   t.rows[#t.rows+1]=f
   t.prev=f

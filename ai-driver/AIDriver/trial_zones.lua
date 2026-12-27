@@ -1,11 +1,12 @@
 -- Offline engineering only. Infer intervention sites from a clean reference
 -- pass. A site identifies an experiment, never a desired vehicle speed.
 local Z={}
+local X=require('./exploration')
 local abs,min,max=math.abs,math.min,math.max
-local function tail(rows,i,L)
+local function tail(rows,i,L,partial)
   local n=#rows
   local quiet,run,prev=0,0,rows[i]
-  for j=i+1,i+n-1 do
+  for j=i+1,partial and n or i+n-1 do
     local f=rows[(j-1)%n+1]
     local ds=(f.distance-prev.distance)%L
     if ds>L*.25 then return end
@@ -25,7 +26,7 @@ local function overlaps(a,b,L)
   return (a.start-b.start)%L<b.total+12 or (b.start-a.start)%L<a.total+12
 end
 local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak'}
-function Z.pick(rows,L,round,history)
+function Z.pick(rows,L,round,history,partial,allowed)
   local sites,chosen={},{}
   local priority={}
   for j=1,#order do priority[order[(round+j-2)%#order+1]]=j end
@@ -35,23 +36,32 @@ function Z.pick(rows,L,round,history)
     local f=rows[i]
     if last[kind] and f.time-last[kind]<1.4 then return end
     last[kind]=f.time
-    local run,pad=tail(rows,i,L)
+    local run,pad=tail(rows,i,L,partial)
     if not run then return end
     local lead=(kind=='corner' or kind=='line') and max(65,f.speed*4) or max(34,f.speed*1.4)
     local span=lead+run
     if span+pad>=L*.9 then return end
+    if partial then
+      -- Never splice the end of an interrupted pass to its beginning.
+      local start=(f.distance-rows[1].distance)%L
+      local rest=(rows[#rows].distance-f.distance)%L
+      if start<lead or rest<run+pad+max(60,f.speed*2) then return end
+    end
     local key=kind..'-'..gear..'-'..math.floor(f.distance/40+.5)
     local h=history[key]
     if h and h.adopted then return end
     local rank=priority[kind]*10-quality
     if h and h.wins==1 then rank=rank-100 end
     if h then rank=rank+min(7,h.visits) end
-    sites[#sites+1]={start=(f.distance-lead)%L,length=L,span=span,pad=pad,
+    local candidate={start=(f.distance-lead)%L,length=L,span=span,pad=pad,
       total=span+pad,lead=lead,kind=kind,gear=gear,at=f.distance,key=key,
       rank=rank,maxGap=.20,maxRate=180,speed=f.speed}
+    if allowed and not allowed(candidate) then return end
+    candidate.rank=X.rank(candidate,f,h,quality)
+    sites[#sites+1]=candidate
     -- Reserve one early slot for a stable, unbraked preview lift.
     -- A confirmed retest takes priority. Rotate after the first bracket.
-    if kind=='gas' and round==1 and not h and f.filter=='none' and f.limit=='balance'
+    if not f.forecast and kind=='gas' and round==1 and not h and f.filter=='none' and f.limit=='balance'
       and abs(f.steer)<.08 and (not lift or rank<lift.rank) then lift=sites[#sites] end
   end
   for i=2,#rows-1 do
@@ -76,15 +86,20 @@ function Z.pick(rows,L,round,history)
           offer(i,'line',sign==1 and 1 or 2,min(5,steer*15))
         end
       end
-      if f.gas<.965 and p.gas>=.965 and f.brake<.01 and (not f.limit or f.limit=='balance' or f.limit=='power') then
-        local low,braking,elapsed=f.gas,false,0
+      local zero=f.gas<.02 and p.gas>=.02 and f.limit=='coast' and f.filter=='none'
+      if ((f.gas<.965 and p.gas>=.965) or zero) and f.brake<.01 and not f.interrupted
+          and (not f.limit or f.limit=='balance' or f.limit=='power' or f.limit=='coast') then
+        local low,braking,elapsed,available=f.gas,false,0,0
         for j=i,min(i+30,#rows) do
           if rows[j].time-f.time>.85 then break end
           elapsed=rows[j].time-f.time
           low=min(low,rows[j].gas)
-          if rows[j].brake>.025 or rows[j].gear~=f.gear then braking=true end
+          if (rows[j].gasRoom or 0)>.012 then available=available+1 end
+          if rows[j].brake>.025 or rows[j].gear~=f.gear or rows[j].interrupted then braking=true end
         end
-        if elapsed>=.65 and not braking and low<.88 then offer(i,'gas',f.gear,4*(1-low)) end
+        if elapsed>=.65 and not braking and low<.88 and (f.gasRoom==nil or available>=2) then
+          offer(i,'gas',f.gear,4*(1-low))
+        end
       end
       if p.gear>0 and f.gear~=p.gear then
         if f.gear==p.gear+1 then offer(i,'up',p.gear,1)
@@ -96,7 +111,11 @@ function Z.pick(rows,L,round,history)
     end
   end
   if lift then lift.rank=0 end
-  table.sort(sites,function(a,b) return a.rank<b.rank or a.rank==b.rank and a.at<b.at end)
+  table.sort(sites,function(a,b)
+    if a.rank~=b.rank then return a.rank<b.rank end
+    if a.at~=b.at then return a.at<b.at end
+    return a.key<b.key
+  end)
   for _,z in ipairs(sites) do
     local clear=true
     for _,other in ipairs(chosen) do if overlaps(z,other,L) then clear=false break end end
