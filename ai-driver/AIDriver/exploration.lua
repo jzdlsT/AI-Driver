@@ -73,7 +73,8 @@ function X.rank(z,f,h,quality)
   local count=h and h.visits or 0
   local denied=h and h.blocked or 0
   local potential=quality/6
-  local response=z.kind=='gas' and f.drive or f.stop
+  local response=(z.kind=='gas' or z.kind=='exit') and f.drive or f.stop
+  if z.kind=='exit' then potential=potential+unit(f.exitRoom) end
   if z.kind=='gas' then potential=potential+unit((f.drive-q.accel)/max(1,f.drive)) end
   if z.kind=='build' and q.bias>0 then potential=potential+unit(q.bias/response) end
   local room=1/(1+8*q.turn+q.feel+q.noise/max(1,response))
@@ -87,9 +88,9 @@ function X.rank(z,f,h,quality)
   return -10*score+min(4,denied)*5+z.rank*.009-(h and h.wins==1 and 100 or 0)
 end
 
-local pedals={gas=true,light=true,build=true,peak=true,joint=true,point=true,release=true}
+local pedals={exit=true,gas=true,light=true,build=true,peak=true,joint=true,point=true,release=true}
 local function signed(z,f)
-  if z.kind=='gas' then return f.gas,f.observedGas end
+  if z.kind=='gas' or z.kind=='exit' then return f.gas,f.observedGas end
   local sign=(z.kind=='build' or z.kind=='joint') and 1 or -1
   return sign*f.brake,f.observedBrake and sign*f.observedBrake
 end
@@ -114,6 +115,7 @@ function X.effect(z)
   local width=z.speed*(z.kind=='release' and 4.25 or z.kind=='point' and .35 or 1.8)
   local cover,responses,cmd,real=0,0,0,0
   local lastCommand,lastRequest
+  local lifted=0
   for _,f in ipairs(z.frames) do
     local x=offset(f)
     if f.pedalTrial then lastRequest=f.time end
@@ -125,7 +127,7 @@ function X.effect(z)
       local dx=pos(b)-pos(a)
       if dx>0 and d>=pos(a) and d<=pos(b) and f.gear==a.gear and f.gear==b.gear
           and f.gear>0 and not f.interrupted and not a.interrupted and not b.interrupted
-          and (z.kind~='gas' or (f.gear==z.gear and max(a.brake,b.brake,f.brake)<.02)) then
+          and ((z.kind~='gas' and z.kind~='exit') or (f.gear==z.gear and max(a.brake,b.brake,f.brake)<.02)) then
         local u=(d-pos(a))/dx
         local ca,va=signed(z,a)
         local cb,vb=signed(z,b)
@@ -136,7 +138,12 @@ function X.effect(z)
           cmd=cmd+effort
           real=real+seen
           evidence.n=evidence.n+1
-          if effort>.012 then cover=cover+1 lastCommand=f.time end
+          if effort>.012 then
+            cover=cover+1
+            lastCommand=f.time
+            if f.gasTest=='exit' and f.baseGas and f.gas>f.baseGas+.005
+                and a.filter=='combined' and b.filter=='combined' then lifted=lifted+1 end
+          end
           if seen>.005 and lastCommand and f.time-lastCommand<=.20 then
             responses=responses+1
           end
@@ -147,6 +154,10 @@ function X.effect(z)
   evidence.command=cmd/max(1,evidence.n)
   evidence.actual=real/max(1,evidence.n)
   evidence.applied=evidence.n>=3 and cover>=2 and responses>=2 and cmd>.035 and real>max(.025,cmd*.20)
+  if z.kind=='exit' and lifted<2 then
+    evidence.applied,evidence.cause=false,evidence.n<3 and 'unmatched' or 'filtered'
+    return
+  end
   evidence.cause=evidence.applied and 'observed' or evidence.n<3 and 'unmatched'
     or (cover<2 or cmd<=.035) and 'filtered' or 'no-response'
 end

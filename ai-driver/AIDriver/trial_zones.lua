@@ -25,7 +25,7 @@ end
 local function overlaps(a,b,L)
   return (a.start-b.start)%L<b.total+12 or (b.start-a.start)%L<a.total+12
 end
-local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak'}
+local order={'line','build','corner','up','gas','light','down','rotate','point','release','joint','peak','exit'}
 function Z.pick(rows,L,round,history,partial,allowed)
   local sites,chosen={},{}
   local priority={}
@@ -85,6 +85,17 @@ function Z.pick(rows,L,round,history,partial,allowed)
           if f.shock or (sign==1 and f.right<.12 or sign==-1 and -f.left<.12) then sign=-sign end
           offer(i,'line',sign==1 and 1 or 2,min(5,steer*15))
         end
+      end
+      -- Full upstream request: test the combined-load estimate separately.
+      if (f.exitRoom or 0)>.02 and f.filter=='combined' and not f.interrupted
+          and f.rawGas and f.rawGas>=.99 and f.brake<.01 and steer>.015 then
+        local n,sum=0,0
+        for j=i,min(#rows,i+16) do
+          local q=rows[j]
+          if q.time-f.time>.8 or q.gear~=f.gear or q.interrupted or q.brake>.01 then break end
+          if (q.exitRoom or 0)>.02 and q.filter=='combined' then n=n+1 sum=sum+q.exitRoom end
+        end
+        if n>=4 then offer(i,'exit',f.gear,min(6,sum*2)) end
       end
       local zero=f.gas<.02 and p.gas>=.02 and f.limit=='coast' and f.filter=='none'
       if ((f.gas<.965 and p.gas>=.965) or zero) and f.brake<.01 and not f.interrupted

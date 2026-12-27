@@ -48,12 +48,27 @@ function P.begin(t,c)
   return {route=t,i=i,stuck=0}
 end
 function P.joinable(t,c,ref)
-  if c.out~=0 or (ref.x-c.x)^2+(ref.z-c.z)^2>=6.25 then return false end
+  if c.out~=0 then return false end
+  local refDist=(ref.x-c.x)^2+(ref.z-c.z)^2
   local origin=math.floor(c.s*t.n)
   for k=origin-8,origin+8 do
     local a,b=t.p[k%t.n],t.p[(k+1)%t.n]
-    if (a.x-c.x)^2+(a.z-c.z)^2<16 and (not a.y or not c.y or math.abs(a.y-c.y)<3)
-      and ((b.x-a.x)*c.fx+(b.z-a.z)*c.fz)>.88*a.ds then return true end
+    local dx,dz=b.x-a.x,b.z-a.z
+    local x,z=c.x-a.x,c.z-a.z
+    if (not a.y or not c.y or math.abs(a.y-c.y)<3)
+      and (dx*c.fx+dz*c.fz)>.88*a.ds then
+      if refDist<6.25 and x*x+z*z<16 then return true end
+      -- On wide bends the legal racing line and raw spline can be
+      -- several metres apart. Require a local forward projection and
+      -- verified centre clearance, still outside the pit and on track.
+      if a.freeLo and a.freeHi and a.offset and a.ds>0 then
+        local along=(dx*x+dz*z)/a.ds
+        local side=(dx*z-dz*x)/a.ds
+        if math.abs(along)<=a.ds*.6 and side>=a.freeLo and side<=a.freeHi
+          and math.abs(side)<1 and refDist<(math.abs(a.offset)+2.5)^2
+          then return true end
+      end
+    end
   end
   return false
 end

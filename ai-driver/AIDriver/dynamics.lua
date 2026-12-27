@@ -1,6 +1,7 @@
 -- Distance-domain longitudinal control. SI units. No AC, UI, or speed-plan lookup.
 local M={}
 local Actions=require('./trial_actions')
+local Exit=require('./exit_response')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
 local Approach=require('./approach')
@@ -326,7 +327,13 @@ function M.step(d,c,dt,i,u)
   local action=d.probe or (base and Local.gas(d,c))
   d.gasTest=nil
   d.pedalTrial=false
-  if action then
+  d.baseGas,d.exitRoom=nil,nil
+  if base and d.trials then
+    local prior=power/d.thrust
+    local offered=Exit.apply(d,c,g,prior,reserve,action)
+    if offered>prior then power=offered*d.thrust end
+  end
+  if action and action.kind~='exit' then
     local original,originalBrake,used=g,b,action.used
     g,b=Actions.pedals(action,d,c,g,b,reserve,brake)
     d.pedalTrial=action==d.probe and (g~=original or b~=originalBrake or

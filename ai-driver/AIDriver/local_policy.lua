@@ -5,11 +5,12 @@ local min,max,abs=math.min,math.max,math.abs
 local function dist(s,at,L) return (s-at+L/2)%L-L/2 end
 
 function M.accept(m,z)
-  if z.kind~='gas' and z.kind~='line' and z.kind~='up' and z.kind~='down' and z.kind~='rotate' then return end
+  if z.kind~='gas' and z.kind~='exit' and z.kind~='line' and z.kind~='up' and z.kind~='down' and z.kind~='rotate' then return end
   if z.kind=='up' and not z.threshold then return end
   local item={at=z.at,speed=z.speed,kind=z.kind,gear=z.gear,step=z.step,threshold=z.threshold}
   for key,a in pairs(m.policies) do
-    if (a.kind==z.kind or (a.kind=='rotate' or a.kind=='down') and
+    if (a.kind==z.kind or (a.kind=='gas' or a.kind=='exit') and
+      (z.kind=='gas' or z.kind=='exit') or (a.kind=='rotate' or a.kind=='down') and
       (z.kind=='rotate' or z.kind=='down')) and abs(dist(a.at,z.at,m.length))<z.speed*2 then
       m.policies[key]=nil
     end
@@ -25,7 +26,7 @@ function M.gas(d,c)
     or d.finishing or d.probe or (d.trials and d.trials.active) then return end
   local m=d.corner
   for _,a in pairs(m.policies) do
-    if a.kind=='gas' and a.gear==c.gear and abs(c.v-a.speed)<max(3,a.speed*.14) then
+    if (a.kind=='gas' or a.kind=='exit') and a.gear==c.gear and abs(c.v-a.speed)<max(3,a.speed*.14) then
       local x=dist(c.s*m.length,a.at,m.length)
       if x> -a.speed*.25 and x<a.speed*1.25 then
         a.x=x

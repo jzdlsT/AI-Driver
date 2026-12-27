@@ -59,4 +59,18 @@ function C.read(device)
   end
   return p
 end
+-- A separate watchdog for low requests at a standstill. Lack of torque
+-- during shifts, clutch operation or TC does not prove input failure.
+function C.lost(d,c,input,dt)
+  local high=input.gas>.35
+  local stopped=c.v<.5 and input.gas>.02 and c.gear>0 and not c.disconnected
+    and not c.assisted and not d.pit and not d.resumeTime and (input.clutch or 1)>.85
+    and input.brake<.01 and not d.finishing and not d.recovery
+  if d.time>1.5 and (high or stopped) and c.actualGas<.02 and not d.shift then
+    d.failTime=(d.failTime or 0)+dt
+    return d.failTime>=.6
+  end
+  d.failTime=0
+  return false
+end
 return C

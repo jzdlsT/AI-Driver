@@ -3,6 +3,7 @@
 local E=require('./interval')
 local Z=require('./trial_zones')
 local X=require('./exploration')
+local Exit=require('./exit_response')
 local C=require('./corner_response')
 local R=require('./response')
 local T={}
@@ -10,7 +11,7 @@ local Local=require('./local_policy')
 local max,min,abs=math.max,math.min,math.abs
 local function limit(x,lo,hi) return max(lo,min(x,hi)) end
 local tolerances={speed=1.4,offset=.55,heading=.055,drift=.30,resolution=.035}
-local steps={line=.22,rotate=.035,corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
+local steps={exit=.22,line=.22,rotate=.035,corner=.065,peak=.12,light=.35,joint=.18,build=.22,point=.055,release=.16,gas=.25,up=.025,down=1}
 local function log(t,fmt,...) t.log(fmt:format(...)) end
 
 -- A stored hint is only an invitation to repeat a trial, never permission
@@ -19,7 +20,7 @@ function T.new(length,context,logger,store)
   local t={length=length,context=context,log=logger,store=store,round=0,
     history={},rows={},zones={},short=X.new(),faults=0,
     frames=0,usable=0,selected=0,scored=0,pausedSeconds=0,watch=0,lastWindows=0,
-    stage='标定',clock=nil}
+    early=false,stage='标定',clock=nil}
   -- Short stints must not always restart with the same experiment.
   -- Carry only the completed schedule index. Wins are session-local.
   if store and type(store.cursor)=='number' and store.cursor>=0 and store.cursor<1000000 then
@@ -92,6 +93,11 @@ local function result(t,z)
       r.band and ('%.4f'):format(r.band) or 'NA')
     if r.reason~='extend-window' then break end
   end
+  if z.kind=='exit' then
+    log(t,'response site=%s executed=%s evaluation=%s cause=%s',
+      z.key,tostring(z.effect and z.effect.applied or false),r.decision,
+      z.effect and z.effect.cause or 'no-command')
+  end
   t.scored=t.scored+1
   learn(t,z,r.decision,r)
 end
@@ -107,6 +113,8 @@ end
 
 local function summary(t,why)
   local m=t.short
+  log(t,'response reason=%s fullLimited=%d eligible=%d trial=%d reused=%d',
+    why,t.limited or 0,t.eligible or 0,t.tested or 0,t.reused or 0)
   log(t,'explore reason=%s windows=%d mae=%.3f pedalTrials=%d changed=%d blocked=%d partial=%d',
     why,m.samples,m.error/max(1,m.samples),m.attempts,m.executed,m.blocked,m.partial)
   log(t,'health reason=%s frames=%d usable=%d selected=%d pedalRequests=%d scored=%d pausedSeconds=%.2f state=%s',
@@ -156,6 +164,7 @@ function T.abort(t,why)
     end
   end
   t.short.pending,t.warmAt=nil,nil
+  t.feedback,t.recent,t.outlap=nil,nil,nil
   summary(t,why)
   if severe then t.faults=t.faults+1 end
   if severe and #t.zones>0 then save(t) end
@@ -186,6 +195,7 @@ function T.gate(t,reason,dt,moving)
     if reason then
       log(t,'pause begin reason=%s',reason)
       t.short.pending,t.warmAt=nil,nil
+      t.feedback,t.recent,t.outlap=nil,nil,nil
       if t.ready then T.abort(t,reason) end
     end
   end
@@ -224,7 +234,9 @@ local function schedule(t,model)
     function(z) return not C.blocked(t.corner,z) end)
   t.prefix=nil
   for i=#t.zones,1,-1 do
-    if C.blocked(t.corner,t.zones[i]) then table.remove(t.zones,i) end
+    local z=t.zones[i]
+    local wrap=z.start+z.total>=t.length or z.start<z.speed*.2
+    if C.blocked(t.corner,z) or (wrap and t.remaining==3) then table.remove(t.zones,i) end
   end
   if #t.zones==0 then
     local reason=#t.rows<3 and 'insufficient-frames' or 'no-eligible-site'
@@ -260,6 +272,7 @@ function T.cross(t,model,valid,remaining)
     if remaining==0 then T.abort(t,'finish') end
     return
   end
+  t.remaining=remaining
   if t.corner then
     t.corner.comparing=#t.zones>0
     C.cross(t.corner,valid)
@@ -273,6 +286,17 @@ function T.cross(t,model,valid,remaining)
     log(t,'resume after two clean laps')
   end
   if not t.ready then
+    -- Discovery on the out-lap never supplies a timed reference. The full
+    -- three-pass comparison starts only after crossing with enough budget.
+    if t.outlap and not t.prefix and t.early and (not remaining or remaining>=3) then
+      local candidates=Z.pick(t.outlap,t.length,t.round+1,t.history,true,
+        function(z) return not C.blocked(t.corner,z) end)
+      if #candidates>0 then
+        t.prefix=candidates
+        log(t,'discovery outlap=%d frames=%d',#candidates,#t.outlap)
+      end
+    end
+    t.outlap,t.started=nil,true
     t.ready,t.rows,t.prev=true,{},nil
     t.short.pending=nil
     if t.prefix and (not remaining or remaining>=3) then schedule(t,model) end
@@ -300,7 +324,14 @@ end
 
 local function finishPass(t,z)
   X.effect(z)
-  if z.phase==2 and z.effect then X.record(t.short,z,t.history[z.key],t.log) end
+  if z.phase==2 and z.effect then
+    X.record(t.short,z,t.history[z.key],t.log)
+    if z.kind=='exit' then
+      log(t,'response site=%s evidence=%d weight=%.3f accel=%.3f unwind=%.4f yaw=%s prior=%.3f sent=%.3f',
+        z.key,z.n or 0,z.weight or 0,z.accel or 0,z.unwind or 0,
+        z.yaw and ('%.3f'):format(z.yaw) or 'NA',z.prior or 0,z.sent or 0)
+    end
+  end
   local pass={context=t.context..'/'..t.round..'/'..z.key,
     action=z.phase==2 and 'trial' or 'reference',frames=z.frames,outcome='ok'}
   if z.phase==2 and not z.used then pass.outcome='inactive' end
@@ -324,6 +355,13 @@ end
 local function observe(t,f)
   t.frames=t.frames+1
   X.observe(t.short,f)
+  Exit.observe(t,f)
+  if f.rawGas and f.rawGas>=.99 and f.baseGas and f.baseGas<f.rawGas and f.filter=='combined' then
+    t.limited=(t.limited or 0)+1
+    if (f.exitRoom or 0)>.02 then t.eligible=(t.eligible or 0)+1 end
+  end
+  if f.gasTest=='exit' then t.tested=(t.tested or 0)+1 end
+  if f.gasTest=='exit-reuse' then t.reused=(t.reused or 0)+1 end
   if f.forecast then t.usable=t.usable+1 end
 end
 function T.frame(t,f)
@@ -333,6 +371,23 @@ function T.frame(t,f)
   if not t.ready then
     if not t.warmAt or f.time-t.warmAt>=.05 then
       observe(t,f)
+      if t.early and not t.prefix and not t.started then
+        local a=t.outlap or {}
+        local p=a[#a]
+        if p and (f.time-p.time>.20 or f.distance<p.distance
+          or f.distance-p.distance>180*(f.time-p.time)) then
+          -- The crossing frame is reported before cross(). Keep the prior
+          -- contiguous segment and do not concatenate two different passes.
+          if p.distance>t.length*.95 and f.distance<t.length*.05
+             and f.time-p.time<=.20 and t.length-p.distance+f.distance<=180*(f.time-p.time) then
+            t.warmAt=f.time
+            return
+          end
+          a={}
+        end
+        if #a<12000 and f.speed>5 then a[#a+1]=f end
+        t.outlap=a
+      end
       t.warmAt=f.time
     end
     return
@@ -352,6 +407,12 @@ function T.frame(t,f)
           t.stage=({'参考','试探','复核'})[z.phase]
         end
         if z.frames then
+          if z.phase==2 and z.kind=='exit' and f.gasTest=='exit' and t.feedback then
+            z.n=(z.n or 0)+1
+            local w=t.feedback
+            z.weight,z.accel,z.unwind,z.yaw=w.weight,w.accel,w.unwind,w.yaw
+            z.prior,z.sent=f.baseGas,f.gas
+          end
           z.frames[#z.frames+1]=f
           z.travel=z.travel+ds
           log(t,'F %d %s %d %.4f %.3f %.2f %.3f %.4f %d %.0f %.3f %.3f %.3f %.3f %.3f %s %s',
@@ -374,7 +435,7 @@ function T.prepare(t,d,c)
   local z=t.active
   if not z or z.phase~=2 or t.disabled or t.paused or not t.ready or C.blocked(t.corner,z) then return end
   local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
-  local duration=({line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
+  local duration=({exit=1.25,line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
   if x< -min(z.lead*.75,z.speed*((z.kind=='corner' or z.kind=='line') and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end
   z.x=x
   d.probe=z

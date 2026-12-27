@@ -386,7 +386,7 @@ local function start(fromPit,resuming)
   if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial053:'..id)
+    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial060:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
@@ -561,8 +561,10 @@ local function trialFrame(tests,d,c)
   Trials.frame(tests,{distance=c.s%1*t.length,time=d.time,heading=heading,
     left=a.freeLo,right=a.freeHi,shock=d.wheelShock,
     offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
+    forwardX=c.fx,forwardZ=c.fz,
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
     drive=d.thrust,stop=d.stopping,drag=d.overrun,gasRoom=d.gasRoom,pedalTrial=d.pedalTrial,
+    rawGas=d.rawGas,baseGas=d.baseGas,exitRoom=d.exitRoom,gasTest=d.gasTest,
     ffb=type(car.ffbFinal)=='number' and car.ffbFinal or nil,
     interrupted=d.shift~=nil or c.disconnected or c.assisted or c.out>0 or c.override
       or d.merging or d.resumeTime~=nil or (input.clutch or 1)<.95,
@@ -717,7 +719,7 @@ local function tick(dt)
     -- A false camera predicate is normal cockpit operation, not a pause.
     local eligible=not d.pit and not d.dirty and not d.recovery
     experiment(d,Trials.gate,stop,dt,eligible and c.v>=5)
-    if not eligible then t.short.pending=nil end
+    if not eligible then t.short.pending,t.feedback,t.recent,t.outlap=nil,nil,nil,nil end
     if not t.paused and t.ready and eligible then experiment(d,Trials.prepare,d,c) end
   end
   if d.pit then
@@ -873,10 +875,7 @@ local function tick(dt)
     experiment(d,trialFrame,d,c)
   end
   if car.gas>.05 then d.hasGas=true end
-  if d.time>1.5 and input.gas>.35 and car.gas<.02 and not d.shift then
-    d.failTime=d.failTime+dt
-    assert(d.failTime<.6,'Control input not accepted')
-  else d.failTime=0 end
+  assert(not Controls.lost(d,c,input,dt),'Control input not accepted')
   if car.lapCount~=d.lap then
     local used,why,saved=pace,'partial','skipped'
     local covered=d.progress-(d.lastCross or 0)
@@ -1299,4 +1298,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.5.4')
+log('Ready 0.6.0')

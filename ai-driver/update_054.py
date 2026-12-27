@@ -1,11 +1,11 @@
 """Upgrade only the verified 0.5.3 plugin. Never modify AC driving settings."""
 import argparse
-from package_app import AC, FILES_053, FILES
+from package_app import AC, FILES_053, FILES_054
 from update_030 import upgrade
 
 
 def update(game,dry=False,rollback=False):
-    return upgrade(game,dry,rollback,'0.5.3','0.5.4',FILES_053,FILES)
+    return upgrade(game,dry,rollback,'0.5.3','0.5.4',FILES_053,FILES_054)
 
 
 if __name__=='__main__':
