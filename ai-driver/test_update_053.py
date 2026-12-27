@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from package_app import FILES, FILES_052, HERE, REL
+from package_app import FILES_053 as FILES, FILES_052, REL
 from update_022 import package_files
 from update_053 import update
 
@@ -18,7 +18,7 @@ class Update053(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.old=package_files('0.5.2',FILES_052)
         self.new=package_files('0.5.3',FILES)
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
+        self.assertEqual(set(self.new),set(FILES))  # pinned release digest checked above
         self.extra={'personal_notes.txt':b'untouched'}
         for name,data in {**self.old,**self.extra}.items():
             (self.root/name).write_bytes(data)

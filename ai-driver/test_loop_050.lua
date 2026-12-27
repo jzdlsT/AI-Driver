@@ -36,6 +36,9 @@ local function test(freeze)
   runs=suite and (tonumber(arg[6]) or 11) or freeze and 3 or 15
   local timed,guards,failures={},0,0
   function trainingTest(ac,ui,car,sim)
+    -- Production CSP supplies a camera enum. Missing enum is a separate test.
+    ac.CameraMode={Cockpit=1}
+    sim.cameraMode=ac.CameraMode.Cockpit
     sim.rainWetness,sim.rainIntensity,sim.roadTemperature=0,0,34
     car.tractionControlMode,car.absMode,car.ffbMultiplier=3,3,1
     ac.getTyresName=function() return 'M' end
@@ -49,6 +52,7 @@ local function test(freeze)
     end
     ui.checkbox=function(label) return first and freeze and label:find('固定对照')~=nil end
     ui.inputText=function(_,s) return s end
+    if learningFixture then learningFixture.setup(ac,sim) end
     local sink=ac.log
     ac.log=function(msg)
       local ms=msg:match('CROSS count=%d+ valid=true ACms=(%d+)')
@@ -67,6 +71,7 @@ local function test(freeze)
   end
   function dashboardTest(ui,car,sim,t)
     car.timestamp=t*1000
+    if learningFixture then learningFixture.tick(car,sim,t) end
     sim.isWindowForeground=math.floor(t/17)%2==0
   end
   dofile('benchmark.lua')
@@ -76,7 +81,9 @@ local function test(freeze)
     for _,ms in ipairs(timed) do sum=sum+ms end
     print('RESULT',arg[2],arg[3],arg[4],#timed,sum/math.max(1,#timed),guards,failures,scores,faults)
     print('BUDGET',table.concat(timed,','),guards,failures,faults)
-    assert(#timed==runs-1 and failures==0 and faults==0 and trainingResult)
+    local rejected=learningFixture and learningFixture.rejected or 0
+    assert(#timed==runs-1-rejected and failures==0 and faults==0)
+    assert(trainingResult==(rejected==0))
     if freeze then assert(frames==0 and scores==0) end
     return
   end

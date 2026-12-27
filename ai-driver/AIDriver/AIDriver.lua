@@ -575,6 +575,7 @@ local function tick(dt)
   if reason then release(reason) return end
   if dt<=0 then
     if state.t.dash then Dash.interrupt(state.t.dash,'clock') end
+    if dt<0 then experiment(state,Trials.gate,'clock-gap',0,false) end
     return
   end
   local d=state
@@ -713,10 +714,11 @@ local function tick(dt)
     local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and 'clock-gap'
       or d.shiftFault and 'gearbox' or c.override and 'takeover'
       or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
-    t.paused=stop~=nil
-    if t.paused or d.pit or d.dirty or d.recovery then t.short.pending=nil end
-    if stop and (t.ready or stop=='finish' or stop=='profile' or stop=='takeover') then experiment(d,Trials.abort,stop)
-    elseif t.ready and not d.recovery and not d.dirty then experiment(d,Trials.prepare,d,c) end
+    -- A false camera predicate is normal cockpit operation, not a pause.
+    local eligible=not d.pit and not d.dirty and not d.recovery
+    experiment(d,Trials.gate,stop,dt,eligible and c.v>=5)
+    if not eligible then t.short.pending=nil end
+    if not t.paused and t.ready and eligible then experiment(d,Trials.prepare,d,c) end
   end
   if d.pit then
     d.gas,d.brake,d.time=0,.55,d.time+dt
@@ -1231,6 +1233,8 @@ local function responsive()
   if d and b and not frozen then
     if d.finishing or d.recovery or d.pit or d.mixed then learning='已暂停'
     elseif b.reason=='camera' then learning='请切座舱'
+    elseif d.trials and d.trials.stalled then learning='采样异常'
+    elseif d.trials and d.trials.paused then learning='已暂停'
     elseif d.trials and not d.trials.disabled then learning=d.trials.stage
     else learning='仅标定' end
   end
@@ -1295,4 +1299,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.5.3')
+log('Ready 0.5.4')

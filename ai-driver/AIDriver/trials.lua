@@ -17,7 +17,9 @@ local function log(t,fmt,...) t.log(fmt:format(...)) end
 -- to promote a driver. Do not resume an unfinished bracket in another stint.
 function T.new(length,context,logger,store)
   local t={length=length,context=context,log=logger,store=store,round=0,
-    history={},rows={},zones={},short=X.new(),faults=0,stage='标定',clock=nil}
+    history={},rows={},zones={},short=X.new(),faults=0,
+    frames=0,usable=0,selected=0,scored=0,pausedSeconds=0,watch=0,lastWindows=0,
+    stage='标定',clock=nil}
   -- Short stints must not always restart with the same experiment.
   -- Carry only the completed schedule index. Wins are session-local.
   if store and type(store.cursor)=='number' and store.cursor>=0 and store.cursor<1000000 then
@@ -84,11 +86,13 @@ local function result(t,z)
   for j=1,3 do
     local a,c,b=z.passes[1][j],z.passes[2][j],z.passes[3][j]
     r=E.compare(a,c,b,tolerances)
-    log(t,'score round=%d site=%s span=%.1f ref1=%.4f trial=%.4f ref2=%.4f gain=%s decision=%s reason=%s',
+    log(t,'score round=%d site=%s span=%.1f ref1=%.4f trial=%.4f ref2=%.4f gain=%s decision=%s reason=%s band=%s',
       t.round,z.key,a.span,a.seconds or -1,c.seconds or -1,b.seconds or -1,
-      r.gain and ('%.4f'):format(r.gain) or 'NA',r.decision,r.reason or '-')
+      r.gain and ('%.4f'):format(r.gain) or 'NA',r.decision,r.reason or (r.decision=='unresolved' and 'within-noise' or '-'),
+      r.band and ('%.4f'):format(r.band) or 'NA')
     if r.reason~='extend-window' then break end
   end
+  t.scored=t.scored+1
   learn(t,z,r.decision,r)
 end
 
@@ -105,6 +109,9 @@ local function summary(t,why)
   local m=t.short
   log(t,'explore reason=%s windows=%d mae=%.3f pedalTrials=%d changed=%d blocked=%d partial=%d',
     why,m.samples,m.error/max(1,m.samples),m.attempts,m.executed,m.blocked,m.partial)
+  log(t,'health reason=%s frames=%d usable=%d selected=%d pedalRequests=%d scored=%d pausedSeconds=%.2f state=%s',
+    why,t.frames,t.usable,t.selected,m.requests or 0,t.scored,t.pausedSeconds,
+    t.stalled and 'stalled' or t.pauseReason or 'active')
 end
 
 -- A local guard changes that comparison. Other non-overlapping trials still
@@ -122,6 +129,10 @@ end
 
 function T.abort(t,why)
   if not t or t.disabled then return end
+  if t.pauseReason and (why=='finish' or why=='takeover' or why=='profile') then
+    log(t,'pause end reason=%s seconds=%.3f',t.pauseReason,t.pauseAge)
+    t.pauseReason,t.paused=nil,false
+  end
   local severe=why=='rescue' or why=='spin' or why=='invalid-lap'
   for _,z in ipairs(t.zones) do
     -- A fault after a finished window invalidates its comparison without
@@ -162,6 +173,43 @@ function T.abort(t,why)
   log(t,'interrupt reason=%s failures=%d disabled=%s',why,t.faults,tostring(t.disabled))
 end
 
+-- Called before driving, independently of the frame sampler. Only nil and
+-- false mean "run". Pause transitions discard unfinished comparisons once.
+function T.gate(t,reason,dt,moving)
+  if t.disabled then return end
+  reason=reason or nil
+  local terminal=reason=='finish' or reason=='takeover' or reason=='profile'
+  if terminal then T.abort(t,reason) return end
+  if t.pauseReason~=reason then
+    if t.pauseReason then log(t,'pause end reason=%s seconds=%.3f',t.pauseReason,t.pauseAge) end
+    t.pauseReason,t.pauseAge=reason,0
+    if reason then
+      log(t,'pause begin reason=%s',reason)
+      t.short.pending,t.warmAt=nil,nil
+      if t.ready then T.abort(t,reason) end
+    end
+  end
+  t.paused=reason~=nil
+  if reason then
+    t.pauseAge=t.pauseAge+dt
+    t.pausedSeconds=t.pausedSeconds+dt
+  end
+  if reason or not moving or t.short.samples~=t.lastWindows then
+    if t.stalled and t.short.samples~=t.lastWindows then
+      log(t,'health recovered windows=%d',t.short.samples)
+      t.stalled=false
+    end
+    t.lastWindows,t.watch=t.short.samples,0
+  else
+    -- A diagnostic timeout only. It cannot command an action or change a score.
+    t.watch=t.watch+dt
+    if t.watch>=15 and not t.stalled then
+      t.stalled=true
+      log(t,'health warning=no-new-windows seconds=%.2f frames=%d usable=%d',t.watch,t.frames,t.usable)
+    end
+  end
+end
+
 -- Use the same response model in all three passes. Live instrument sampling
 -- continues in parallel. Only the next bracket sees its updated estimates.
 local function schedule(t,model)
@@ -178,7 +226,13 @@ local function schedule(t,model)
   for i=#t.zones,1,-1 do
     if C.blocked(t.corner,t.zones[i]) then table.remove(t.zones,i) end
   end
-  if #t.zones==0 then log(t,'discovery empty') return end
+  if #t.zones==0 then
+    local reason=#t.rows<3 and 'insufficient-frames' or 'no-eligible-site'
+    log(t,'discovery empty reason=%s frames=%d',reason,#t.rows)
+    return
+  end
+  t.selected=t.selected+#t.zones
+  log(t,'discovery selected=%d source=%s',#t.zones,partial and 'partial' or 'full')
   t.model=assert(R.decode(R.encode(model)))
   for _,z in ipairs(t.zones) do
     local sign=z.kind=='line' and z.gear==2 and -1 or 1
@@ -201,6 +255,11 @@ end
 -- the covering lap (including a wrapped tail) has been accepted.
 function T.cross(t,model,valid,remaining)
   if t.disabled then return end
+  if t.paused then
+    summary(t,'paused')
+    if remaining==0 then T.abort(t,'finish') end
+    return
+  end
   if t.corner then
     t.corner.comparing=#t.zones>0
     C.cross(t.corner,valid)
@@ -231,7 +290,10 @@ function T.cross(t,model,valid,remaining)
     save(t)
     t.model,t.zones=nil,{}
   end
-  if #t.zones==0 and (not remaining or remaining>=3) then schedule(t,model) end
+  if #t.zones==0 then
+    if not remaining or remaining>=3 then schedule(t,model)
+    elseif remaining>0 then log(t,'discovery skipped reason=lap-budget remaining=%d',remaining) end
+  end
   t.rows={}
   if remaining==0 then T.abort(t,'finish') end
 end
@@ -259,13 +321,18 @@ end
 
 -- Samples include both requested and actual pedals. A frame before each
 -- gate is retained for interpolation. Never synthesize an absent heading.
+local function observe(t,f)
+  t.frames=t.frames+1
+  X.observe(t.short,f)
+  if f.forecast then t.usable=t.usable+1 end
+end
 function T.frame(t,f)
-  if t.disabled then return end
+  if t.disabled or t.paused then return end
   -- Warm-up and regrouping can inform short predictions but cannot act
   -- as a clean comparison lap. Sampling is independent of the render rate.
   if not t.ready then
     if not t.warmAt or f.time-t.warmAt>=.05 then
-      X.observe(t.short,f)
+      observe(t,f)
       t.warmAt=f.time
     end
     return
@@ -295,7 +362,7 @@ function T.frame(t,f)
       end
     end
   end
-  X.observe(t.short,f)
+  observe(t,f)
   if #t.rows>=12000 then T.abort(t,'overflow') return end
   t.rows[#t.rows+1]=f
   t.prev=f
@@ -305,7 +372,7 @@ end
 function T.prepare(t,d,c)
   d.probe=nil
   local z=t.active
-  if not z or z.phase~=2 or t.disabled or not t.ready or C.blocked(t.corner,z) then return end
+  if not z or z.phase~=2 or t.disabled or t.paused or not t.ready or C.blocked(t.corner,z) then return end
   local x=(c.s*t.length-z.at+t.length/2)%t.length-t.length/2
   local duration=({line=1.65,rotate=.6,corner=2.0,light=1.3,joint=1.3,point=.25,build=1.55,peak=1.3,release=4,gas=1.25,up=.6,down=3.8})[z.kind]
   if x< -min(z.lead*.75,z.speed*((z.kind=='corner' or z.kind=='line') and 3 or .85)) or x>min(z.span-z.lead-8,z.speed*duration) then return end

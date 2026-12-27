@@ -424,4 +424,54 @@ do
   print('Mocked explicit restart, pit menu/cancel, missing route, launch, takeover and parked hold passed')
 end
 dofile('test_handover.lua')(car,sim,controls,callbacks,track,logs)
+-- Reuse one CSP app, journal and profile for two pilot activations.
+-- Simulate the pit join on a segment of the fixture route. This checks
+-- callbacks and sampling only, not the physics of a real pit departure.
+do
+  callbacks.reset()
+  local saved={}
+  ac.storage=function(layout,key) saved[key]=saved[key] or layout return saved[key] end
+  ac.getTyresName=function() return 'M' end
+  ac.CameraMode={Cockpit=1}
+  sim.cameraMode,sim.rainWetness,sim.rainIntensity,sim.roadTemperature=1,0,0,34
+  car.tractionControlMode,car.absMode,car.ffbMultiplier=3,1,1
+  local raw=string.pack('<I4I4I4I4',7,120,0,0)
+  for i=0,119 do
+    local p=track.p[(i-50)%track.n]
+    raw=raw..string.pack('<ffffi4',p.x,0,p.z,i*track.step,i)
+  end
+  io.load=function() return raw end
+  ui.selectable=function(s) return s=='AI 训练' or s:find('^S ') end
+  ui.checkbox=function() return false end
+  for attempt=1,2 do
+    local before=#logs
+    car.isInPit,car.isInPitlane=true,true
+    place(-45)
+    car.speedMs,car.speedKmh,car.gas,car.brake,car.gear,car.rpm=0,0,0,0,1,1800
+    car.position={x=car.position.x,z=car.position.z,y=0}
+    ui.button=function(label) return label:find('Pit exit') end
+    script.windowMain()
+    script.update(.02)
+    assert(controls.steer~=math.huge,logs[#logs])
+    car.isInPit,car.isInPitlane=false,false
+    for j=6,114 do
+      place(j-50)
+      if j==50 then car.lapCount=car.lapCount+1 end
+      car.position={x=car.position.x,z=car.position.z,y=0}
+      car.gas,car.brake=controls.gas,controls.brake
+      script.update(.08)
+    end
+    ui.button=function(label) return label:find('Finish') end
+    script.windowMain()
+    script.update(.02)
+    car.isInPit,car.isInPitlane=true,true
+    car.speedMs,car.speedKmh=0,0
+    script.update(.02)
+    released()
+    local history=table.concat(logs,'\n',before+1)
+    assert(history:find('AD50 start') and history:find('Parked in pits'),history:sub(-400))
+    assert(history:find('explore reason=finish windows=[1-9]'),history:sub(-550))
+  end
+  print('PASS 054 two S pit departures, cockpit sampling and parked releases')
+end
 dofile('test_recovery.lua')

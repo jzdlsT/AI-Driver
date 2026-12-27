@@ -155,6 +155,8 @@ function X.record(m,z,h,log)
   local e=z.effect
   if not e then return end
   m.attempts=m.attempts+1
+  local changed=z.used==true
+  if changed then m.requests=(m.requests or 0)+1 end
   if e.applied then
     m.executed=m.executed+1
     h.blocked=0
@@ -164,8 +166,8 @@ function X.record(m,z,h,log)
     h.blocked=(h.blocked or 0)+1
     z.used=nil
   end
-  log(('effect site=%s samples=%d cmd=%.4f actual=%.4f reason=%s'):format(
-    z.key,e.n,e.command,e.actual,e.cause))
+  log(('effect site=%s samples=%d cmd=%.4f actual=%.4f reason=%s requested=%s'):format(
+    z.key,e.n,e.command,e.actual,e.cause,tostring(changed)))
 end
 
 -- A small prior only when uncertain. Subsequent steps depend on timing
