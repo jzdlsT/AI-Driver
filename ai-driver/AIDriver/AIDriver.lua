@@ -396,9 +396,10 @@ local function start(fromPit,resuming)
   if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial061:'..id)
+    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial062:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
+    Trials.enablePractice(state.trials)
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
   end
   state.goal,state.attempts,state.validStart=hand.mode=='training' and goal or 0,0,valid
@@ -747,7 +748,7 @@ local function tick(dt)
   if d.corner and not d.mixed and not d.finishing and not d.pit and not d.stopAfter and not d.changed and not c.override then
     local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
     if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
-    elseif changed and not d.recovery and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length) end
+    elseif changed and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length) end
   elseif d.changed then
     d.corner=nil
   end
@@ -1317,4 +1318,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.1p1')
+log('Ready 0.6.2')

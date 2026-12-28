@@ -54,6 +54,9 @@ learningFixture={tick=function() end, setup=function(ac)
   end
 end}
 arg={'compare',track,car,mode=='fixed' and 'fixed' or 'self','audit',tostring(laps+1)}
+-- This fixture explicitly checks the original three-pass scheduler.
+package.path='./AIDriver/?.lua;'..package.path
+require('./trials').enablePractice=function() end
 dofile('test_loop_050.lua')
 if mode=='budget' then assert(seen==2200 and expected==seen) end
 if mode=='placebo' then assert(checks>0) end

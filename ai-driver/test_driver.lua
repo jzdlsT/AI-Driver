@@ -177,7 +177,20 @@ car.gear=1
 script.update(.02)
 assert(controls.requestedGearIndex==0)
 callbacks.jump()
--- Force an actual braking state, independent of the old 152 km/h cap.
+local function place(i)
+  local a,b=track.p[i%track.n],track.p[(i+1)%track.n]
+  car.position=a
+  car.look={x=(b.x-a.x)/a.ds,z=(b.z-a.z)/a.ds}
+  car.splinePosition=i%track.n/track.n
+  car.speedMs,car.speedKmh=track.step/.08,track.step/.08*3.6
+end
+-- Use an actual braking zone. The start line may have hundreds of
+-- metres of acceleration ahead and cannot imply a brake request.
+local bend=0
+for i=1,track.n-1 do
+  if math.abs(track.p[i].k)>math.abs(track.p[bend].k) then bend=i end
+end
+place(bend-math.floor(65/track.step))
 car.speedMs,car.speedKmh=70,252
 activate()
 car.gas=.8
@@ -191,13 +204,6 @@ car.physicalGas=false
 print('Neutral launch, auto-blip rejection and physical throttle takeover passed')
 
 -- Replay a geometric loop at fixed intervals to isolate the real app's lap accounting.
-local function place(i)
-  local a,b=track.p[i%track.n],track.p[(i+1)%track.n]
-  car.position=a
-  car.look={x=(b.x-a.x)/a.ds,z=(b.z-a.z)/a.ds}
-  car.splinePosition=i%track.n/track.n
-  car.speedMs,car.speedKmh=track.step/.08,track.step/.08*3.6
-end
 local function cross(steps,increment,validLap,ms,expect)
   local before=#logs
   for i=1-steps,0 do

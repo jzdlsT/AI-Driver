@@ -1,4 +1,4 @@
--- Characterize 0.6.1 without changing the installed or packaged driver.
+-- Check 0.6.2 without changing the installed or packaged driver.
 -- Run from ai-driver. This uses synthetic events, no game or human records.
 package.path='./AIDriver/?.lua;'..package.path
 local T=require('./trials')
@@ -22,8 +22,8 @@ local function incidentPair(a,b)
   print(a,b,'clean laps until ready',lost)
   return lost
 end
-assert(incidentPair('invalid-lap','invalid-lap')==2)
-assert(incidentPair('invalid-lap','rescue')==2)
+assert(incidentPair('invalid-lap','invalid-lap')==0)
+assert(incidentPair('invalid-lap','rescue')==0)
 assert(incidentPair('rescue','rescue')==2)
 assert(incidentPair('clock-gap','invalid-lap')==0)
 local function repeatRecovery(at)
@@ -36,4 +36,4 @@ local function repeatRecovery(at)
   return A.repeatStop(d,c)
 end
 assert(repeatRecovery(.21) and not repeatRecovery(.65))
-print('0.6.1 global trial cooldown and local repeated recovery stop reproduced')
+print('0.6.2 ordinary invalids do not consume the rescue budget')

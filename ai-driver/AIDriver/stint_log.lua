@@ -24,7 +24,7 @@ end
 function L.note(t,msg)
   if msg:match('^CROSS ') then
     add(t,'laps',16,msg:match('^(.-) samples=') or msg:sub(1,170))
-  elseif msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
+  elseif msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
     or msg:match('^effect ') or msg:match('^response ') or msg:match('^explore ') or msg:match('^score ') or msg:match('^guard ') or msg:match('^repeat ')
     or msg:match('^pause ') or msg:match('^health ') or msg:match('^discovery ')
     or msg:match('^interrupt ') or msg:match('^cancel ') or msg:match('^shift timeout')

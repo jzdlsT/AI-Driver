@@ -35,6 +35,7 @@ local function test(freeze)
   local first,saved,frames,scores,faults=true,{},0,0,0
   runs=suite and (tonumber(arg[6]) or 11) or freeze and 3 or 15
   local timed,guards,failures={},0,0
+  local attempted,observed=0,0
   function trainingTest(ac,ui,car,sim)
     -- Production CSP supplies a camera enum. Missing enum is a separate test.
     ac.CameraMode={Cockpit=1}
@@ -61,6 +62,11 @@ local function test(freeze)
       if arg and arg[5]=='trace' and (msg:find('^AD50 guard ') or msg:find('^AIDriver | RUN') or msg:find('brake start')) then print(msg) end
       if msg:find('^AD50 guard ') then guards=guards+1 end
       if msg:find('shift timeout') or msg:find('journal unavailable') then failures=failures+1 end
+      local asked,acted=msg:match('^AD50 practice asked=(%d+) observed=(%d+)')
+      if asked then
+        attempted=attempted+tonumber(asked)
+        observed=observed+tonumber(acted)
+      end
       if msg:find('^AD50 F ') then frames=frames+1 end
       if msg:find('^AD50 score ') then scores=scores+1 if not suite or arg[5]=='scores' then print(msg) end end
       if msg:find('^AD50 disabled') or msg:find('^AIDriver error') then
@@ -88,7 +94,14 @@ local function test(freeze)
     return
   end
   assert(faults==0 and trainingResult)
-  if freeze then assert(frames==0 and scores==0)
-  else assert(frames>0 and scores>0) end
+  if freeze then assert(frames==0 and scores==0 and attempted==0)
+  elseif legacySchedule then assert(frames>0 and scores>0)
+  else assert(attempted>0 and observed>0) end
 end
-if suite then test(arg[4]=='fixed') else test(false) test(true) end
+if suite then test(arg[4]=='fixed') else
+  test(false)
+  test(true)
+  legacySchedule=true
+  require('./trials').enablePractice=function() end
+  test(false)
+end

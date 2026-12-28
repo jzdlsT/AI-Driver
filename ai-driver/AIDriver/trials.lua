@@ -1,5 +1,6 @@
 -- S experiments are engineering-only. They cannot populate the instrument
 -- model, the pace profile, or a human-input-only driver. No simulator API.
+local Practice=require('./practice')
 local E=require('./interval')
 local Z=require('./trial_zones')
 local X=require('./exploration')
@@ -135,7 +136,12 @@ end
 
 -- A local guard changes that comparison. Other non-overlapping trials still
 -- have to match their own measured entry and exit states.
+function T.enablePractice(t)
+  t.practice=Practice.new(t.length,t.log)
+end
+
 function T.invalidate(t,at)
+  Practice.fail(t.practice,at)
   for _,h in pairs(t.history) do
     if h.small and abs((at-h.small.at+t.length/2)%t.length-t.length/2)<max(100,h.small.span) then
       h.small=nil
@@ -160,7 +166,8 @@ function T.abort(t,why)
     t.pauseReason,t.paused=nil,false
   end
   for _,h in pairs(t.history) do h.small,h.wins=nil,0 end
-  local severe=why=='rescue' or why=='spin' or why=='invalid-lap'
+  Practice.abort(t.practice)
+  local severe=why=='rescue' or why=='spin'
   for _,z in ipairs(t.zones) do
     -- A fault after a finished window invalidates its comparison without
     -- blaming a distant action for an unrelated mistake.
@@ -319,10 +326,24 @@ function T.cross(t,model,valid,remaining)
     t.outlap,t.started=nil,true
     t.ready,t.rows,t.prev=true,{},nil
     t.short.pending=nil
+    if t.practice and t.practice.searching then t.prefix=nil t.stage='采样' end
     if t.prefix and (not remaining or remaining>=3) then schedule(t,model) end
     return
   end
-  if not valid then T.abort(t,'invalid-lap') return end
+  if not valid then
+    T.abort(t,'invalid-lap')
+    if not t.cooldown then t.ready=true end
+    return
+  end
+  if t.practice and t.practice.searching then
+    Practice.cross(t.practice)
+    t.faults,t.stage=0,'探索'
+    if t.practice.searching then
+      t.rows={}
+      if remaining==0 then T.abort(t,'finish') end
+      return
+    end
+  end
   local done=#t.zones>0
   for _,z in ipairs(t.zones) do
     if z.phase<=3 then done=false end
@@ -380,6 +401,7 @@ local function observe(t,f)
   t.frames=t.frames+1
   X.observe(t.short,f)
   Exit.observe(t,f)
+  if t.ready then Practice.sample(t.practice,f) end
   if f.rawGas and f.rawGas>=.99 and f.baseGas and f.baseGas<f.rawGas and f.filter=='combined' then
     t.limited=(t.limited or 0)+1
     if (f.exitRoom or 0)>.02 then t.eligible=(t.eligible or 0)+1 end

@@ -26,6 +26,9 @@ function learningFixture.tick(car,sim,t)
   end
 end
 arg={'compare','wide','low',frozen and 'fixed' or 'self','summary',disrupted and '10' or '6'}
+-- This fixture explicitly checks the original three-pass scheduler.
+package.path='./AIDriver/?.lua;'..package.path
+require('./trials').enablePractice=function() end
 dofile('test_loop_050.lua')
 local function find(pattern)
   for i,s in ipairs(log) do if s:find(pattern) then return i end end

@@ -5,6 +5,7 @@ local Exit=require('./exit_response')
 local Axle=require('./axle_response')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
+local Practice=require('./practice')
 local Approach=require('./approach')
 local Local=require('./local_policy')
 local T=require('./transfer')
@@ -61,6 +62,7 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     local q=nodes[k] or {}
     nodes[k]=q
     q.s,q.ds,q.grade=s,a.ds,9.81*a.slope
+    q.reference=nil
     -- Transfer stores achieved loads relative to the .92 prior.
     -- Do not multiply the same gain into an already faster trial.
     if base then
@@ -75,6 +77,14 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
           d.probe.used=true
           d.probe.applied=min(d.probe.applied or probeStep,probeStep)
         end
+        if d.practice then
+          local at=c.s*t.length+s
+          local confirmed=Practice.factor(d.practice,at,true)
+          local proposal=Practice.factor(d.practice,at)
+          if gain<1 then proposal=confirmed end
+          q.reference=q.cap*gain*confirmed
+          gain=gain*proposal
+        end
         q.cap=q.cap*gain
       end
     else
@@ -85,6 +95,7 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     s,i=s+a.ds,(i+1)%n
   until s>horizon or k==n
   local energy,at,cap=math.huge,0,0
+  local shadow,origin=math.huge,0
   for j=k,1,-1 do
     local q=nodes[j]
     local lat=min(1,energy/q.cap)
@@ -92,6 +103,14 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     energy=energy+2*q.ds*dec
     if q.cap<=energy then energy,at,cap=q.cap,q.s,q.cap end
     q.bound,q.at,q.corner=energy,at,cap
+    if d.practice and d.practice.searching then
+      local limit=q.reference or q.cap
+      local use=min(1,shadow/limit)
+      local slow=max(1,ax*sqrt(max(.035,1-use*use))+q.grade+.16+.00032*min(shadow,c.v*c.v))
+      shadow=shadow+2*q.ds*slow
+      if limit<=shadow then shadow,origin=limit,q.s end
+      q.shadow,q.origin=shadow,origin
+    end
   end
   return nodes,k
 end
@@ -117,6 +136,10 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
   local future=max(0,v+residual)
   local allowed,q=sample(n,k,travel)
   local spare=(allowed-future^2)/(2*max(4,v*.19))
+  if d.practice and d.practice.searching and q.bound-q.shadow>.1
+      and q.shadow-future^2<2*max(4,v*.19)*power then
+    Practice.touch(d.practice,c.s*d.t.length+q.origin)
+  end
   -- Once committed, distribute the remaining braking work over the actual
   -- distance to the active constraint. Do not release at the first positive margin.
   local total=(v*v-q.corner)/(2*max(3,q.at))
@@ -259,14 +282,25 @@ function M.step(d,c,dt,i,u)
   local factor=clamp(c.grip,.35,1)*(d.condition or 1)^2
   local base,aero,ay,ax,stopFactor
   if t.policy=='self' then
+    local tests=d.trials
+    d.practice=tests and tests.ready and not tests.disabled and not tests.paused
+      and not d.dirty and not d.changed and not d.mixed and not d.recovery and not d.merging
+      and not d.finishing and not d.stopAfter and c.out==0 and not c.override and tests.practice or nil
     follow(d,c,dt)
     base=(t.vehicle.lateral or 6.2)*1.17*factor
     aero=(t.vehicle.aeroPrior or 0)*factor
     ay=base+aero*c.v*c.v
     if t.vehicle.envelope then ay=Capability.get(t.vehicle.envelope,c.v)*factor end
+    d.referenceAy=nil
     if d.corner then
       -- A conservative approach does not remove actual braking capacity.
-      ay=ay*max(1,Corner.factor(d.corner,c.s*t.length,c.v,d.probe))
+      local gain=Corner.factor(d.corner,c.s*t.length,c.v,d.probe)
+      if d.practice then
+        local confirmed=Practice.factor(d.practice,c.s*t.length,true)
+        d.referenceAy=ay*max(1,gain)*confirmed
+        gain=max(1,gain)*(gain>=1 and Practice.factor(d.practice,c.s*t.length) or confirmed)
+      end
+      ay=ay*max(1,gain)
     end
     -- Allow uncertainty in measured stopping gain. As evidence grows
     -- the prior yields to observations, including below-prior performance.
@@ -364,6 +398,12 @@ function M.step(d,c,dt,i,u)
   if b>0 and d.brake<.03 and abs(d.beta or 0)>.042 and d.lat>ay*.75 and reserve> -4 then b=0 end
   if b>0 then d.release=.16 else d.release=max(0,(d.release or 0)-dt) end
   if d.release>0 and reserve<2 then g=0 d.filter='release' end
+  if d.referenceAy and ay>d.referenceAy and d.practice.searching and g>0 then
+    local u0=d.lat/d.referenceAy
+    local r0=1-u0*u0
+    local prior=sqrt(.5*(r0+sqrt(r0*r0+.024)))+.14*math.exp(-3*max(0,u0-1))*clamp(1-(c.spin or 0)/.09,0,1)
+    if min(g,power/d.thrust)>ax*prior/d.thrust+.002 then Practice.touch(d.practice,c.s*t.length) end
+  end
   if g>power/d.thrust then d.filter='combined' end
   g=min(g,power/d.thrust)
   -- Filter ordinary requests in seconds, before the independent emergency,

@@ -17,7 +17,29 @@ function C.aim(d,c,i,last,look,tx,tz)
   if abs(e)>.45 and drift*outside>0 and d.steer*outside<0 then
     d.diverging=drift*outside
   end
-  if abs(e)<=1.6 and not d.merging then return tx,tz end
+  if abs(e)<=1.6 and not d.merging then
+    local t=d.trials
+    if t and t.practice and t.practice.searching and t.ready and not t.disabled and not t.paused
+        and c.out==0 and not c.pit and not d.changed and not d.dirty and not d.mixed
+        and not d.finishing and not d.stopAfter and not c.override then
+      -- Follow the broad entry/apex/exit shape. Keep part of a parallel
+      -- displacement if it also fits the next turn. Never push toward an edge.
+      local lo,hi=a.freeLo,a.freeHi
+      local j=i
+      local distance=0
+      repeat
+        lo,hi=max(lo,p[j].freeLo),min(hi,p[j].freeHi)
+        distance=distance+p[j].ds
+        j=(j+1)%n
+      until distance>=look+c.v*.6 or j==i
+      local retain=.65/(1+(drift*look/max(4,c.v))^2)
+      local offset=clamp(e*retain,lo,hi)
+      a,b=p[last],p[(last+1)%n]
+      d.aimOffset,d.pathError=offset,e-offset
+      return tx-(b.z-a.z)*offset/a.ds,tz+(b.x-a.x)*offset/a.ds
+    end
+    return tx,tz
+  end
   if abs(e)<.15 then d.merging=nil return tx,tz end
   local lo,hi=-math.huge,math.huge
   local j=i

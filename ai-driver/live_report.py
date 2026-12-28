@@ -37,8 +37,8 @@ def traces(lines, audit):
     return laps
 
 
-def read_act(path, laps, *, allow_first=False):
-    """Read the local AC 1.16.4 x64 ACT layout, rejecting ambiguous lap boundaries."""
+def act_reader(path):
+    """Return a checked channel reader without making any lap-validity claim."""
     raw = path.read_bytes()
     def channel(name, hz=20):
         offset = raw.index(name.encode('ascii')+b'\0')
@@ -49,6 +49,12 @@ def read_act(path, laps, *, allow_first=False):
         if not all(map(math.isfinite,data)):
             raise ValueError('Invalid ACT samples')
         return data
+    return channel
+
+
+def read_act(path, laps, *, allow_first=False):
+    """Read the local AC 1.16.4 x64 ACT layout, rejecting ambiguous lap boundaries."""
+    channel = act_reader(path)
     beacon = channel('LAP_BEACON',100)
     edges = [i/100 for i in range(1,len(beacon)) if beacon[i] != beacon[i-1]]
     channels = [channel(k) for k in ('SPLINE_POSITION','SPEED','STEERANGLE','GEAR','THROTTLE','BRAKE')]
