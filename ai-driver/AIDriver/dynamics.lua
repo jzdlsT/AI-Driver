@@ -7,6 +7,7 @@ local Axle=require('./axle_response')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
 local Practice=require('./practice')
+local Line=require('./line_search')
 local Approach=require('./approach')
 local Local=require('./local_policy')
 local T=require('./transfer')
@@ -63,16 +64,22 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     local q=nodes[k] or {}
     nodes[k]=q
     q.s,q.ds,q.grade=s,a.ds,9.81*a.slope
-    q.reference=nil
+    q.reference,q.confirmed,q.proposal=nil,nil,nil
     -- Transfer stores achieved loads relative to the .92 prior.
     -- Do not multiply the same gain into an already faster trial.
     if base then
-      q.cap=base/max(.0001,a.turn-aero)
-      if t.vehicle.envelope and a.turn>.0005 then
+      local turn=a.turn
+      if d.routeModel then
+        local y,k=Line.shape(d.routeModel,(c.s*t.length+s)%t.length)
+        -- First order offset-curve curvature, signed in corridor coordinates.
+        if y~=0 then turn=abs((a.k<0 and -turn or turn)/(1-a.k*y)+k) end
+      end
+      q.cap=base/max(.0001,turn-aero)
+      if t.vehicle.envelope and turn>.0005 then
         local lateral=Capability.get(t.vehicle.envelope,sqrt(q.cap))
         q.cap=q.cap*lateral/(t.vehicle.lateral*1.17)
       end
-      if d.corner and a.turn>.0005 then
+      if d.corner and turn>.0005 then
         local gain,probeStep=Corner.factor(d.corner,c.s*t.length+s,sqrt(q.cap),d.probe)
         if probeStep and q.cap*gain<c.v*c.v*1.5 then
           d.probe.used=true
@@ -86,7 +93,8 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
             confirmed=1+(confirmed-1)*d.trials.restore
             proposal=confirmed
           end
-          if gain<1 then proposal=confirmed end
+          if gain<1 or d.readOnly then proposal=confirmed end
+          q.confirmed,q.proposal=confirmed,proposal
           q.reference=q.cap*gain*confirmed
           gain=gain*proposal
         end
@@ -108,6 +116,9 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     energy=energy+2*q.ds*dec
     if q.cap<=energy then energy,at,cap=q.cap,q.s,q.cap end
     q.bound,q.at,q.corner=energy,at,cap
+    local binding=at==q.s and q or nodes[j+1]
+    if binding==q then q.activeGain,q.activeTrial=q.confirmed,q.proposal
+    else q.activeGain,q.activeTrial=binding.activeGain,binding.activeTrial end
     if d.practice and d.practice.searching then
       local limit=q.reference or q.cap
       local use=min(1,shadow/limit)
@@ -295,8 +306,11 @@ function M.step(d,c,dt,i,u)
   if t.policy=='self' then
     local tests=d.trials
     d.practice=tests and (tests.ready or tests.restore) and not tests.disabled and not tests.paused
-      and not d.dirty and not d.changed and (not d.mixed or d.verifiedClock) and not d.recovery and not d.merging
-      and not d.finishing and not d.stopAfter and c.out==0 and not c.override and tests.practice or nil
+      and not d.dirty and not d.changed and (not d.mixed or d.verifiedClock) and not d.recovery
+      and not d.finishing and not d.stopAfter and not c.pit and not c.override and c.out<4
+      and (not d.merging and c.out==0 or not c.unstable and abs(d.beta or 0)<.04
+        and (d.slip or 0)<1.03 and (d.diverging or 0)<.65 and not d.gap) and tests.practice or nil
+    d.readOnly=d.merging or c.out>0 or tests and tests.restore
     follow(d,c,dt)
     base=(t.vehicle.lateral or 6.2)*1.17*factor
     aero=(t.vehicle.aeroPrior or 0)*factor
@@ -310,7 +324,7 @@ function M.step(d,c,dt,i,u)
         local confirmed=Practice.factor(d.practice,c.s*t.length,true)
         if tests.restore then confirmed=1+(confirmed-1)*tests.restore end
         d.referenceAy=ay*max(1,gain)*confirmed
-        gain=max(1,gain)*(gain>=1 and not tests.restore and Practice.factor(d.practice,c.s*t.length) or confirmed)
+        gain=max(1,gain)*(gain>=1 and not d.readOnly and Practice.factor(d.practice,c.s*t.length) or confirmed)
       end
       ay=ay*max(1,gain)
     end
@@ -361,7 +375,8 @@ function M.step(d,c,dt,i,u)
   d.available052,d.ax052,d.utilization=brake,ax,utilization
   local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine,dt)
   d.refGas063,d.refBrake063=g,b
-  g,b=Search.apply(d.practice,d,c,g,b,reserve,brake)
+  d.constraintGain,d.constraintTrial=q.activeGain or 1,q.activeTrial or 1
+  g,b=Search.apply(not d.readOnly and d.practice,d,c,g,b,reserve,brake)
   d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
   -- Check opportunity on the unmodified proposal. This shadow request
   -- cannot mutate a live experiment, actuators, or any driver state.

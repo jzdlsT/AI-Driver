@@ -1,6 +1,7 @@
 -- Session-only exploration for solo practice. An experiment changes the
 -- local combined-load hypothesis, never a pedal, lap pace or speed target.
 local P={}
+local Line=require('./line_search')
 local Search=require('./pedal_search')
 local floor,abs,max,min=math.floor,math.abs,math.max,math.min
 function P.new(length,log)
@@ -69,6 +70,7 @@ function P.sample(m,f)
   local position=f.distance-i*m.width
   if not a.start and position<.25*m.width then a.start=f.time-position/f.speed end
   if position>.75*m.width then a.finish=f.time+(m.width-position)/f.speed end
+  Line.sample(a,f)
   Search.observe(a,f)
   if f.interrupted or not f.observedGas or not f.observedBrake then m.last=nil return end
   -- Strong, settled deceleration is evidence that a driver can correct
@@ -97,6 +99,7 @@ local function reset(c)
 end
 function P.abort(m)
   if not m then return end
+  Line.cancel(m)
   m.rows,m.tail,m.last,m.decel,m.index={},nil,nil,nil,nil
   for _,c in pairs(m.cells) do
     c.probe=nil
@@ -107,10 +110,15 @@ end
 -- Charge only the nearby approach and overlapping interpolants. Keep the
 -- last repeatable estimate elsewhere. The independent recovery guard handles
 -- failures even at the original prior.
-function P.fail(m,s)
+function P.fail(m,s,approaches)
   if not m then return end
   local i=floor(s/m.width)
-  for j=-2,1 do
+  local reach=2
+  for _,a in ipairs(approaches or {}) do
+    if math.abs(a.at-s)<1 then reach=max(reach,math.ceil(a.reach/m.width)+1) end
+  end
+  for j=-reach,1 do
+    Line.cancel(m,(i+j)%m.n)
     local c=m.cells[(i+j)%m.n]
     if c.value>1 and not c.hold then
       c.bad=min(c.bad or c.value,c.value)
@@ -120,6 +128,13 @@ function P.fail(m,s)
     end
     reset(c)
     c.probe,c.learned,c.step=nil,nil,nil
+    if approaches then
+      -- A failed entry can involve older, accepted gains upstream as well.
+      -- Require repeatable passes before probing that approach again.
+      c.strikes=(c.strikes or 0)+1
+      c.base=1+(c.base-1)*.5
+      c.value,c.watch=c.base,1+c.strikes
+    end
     c.hold=true
   end
   m.log(('practice fault=%.1f cell=%d'):format(s,i))
@@ -137,7 +152,7 @@ local function window(rows,i,n,nextRows)
     for _,k in ipairs({'g','b','gas','brake'}) do r[k]=r[k]+a[k]/a.n/3 end
     if j==i then
       r.need,r.steer=a.need/a.n,a.steer/a.n
-      r.vIn,r.press,r.lifts=a.vIn,a.press or 0,a.lifts or 0
+      r.vIn,r.press,r.lifts,r.coasts=a.vIn,a.press or 0,a.lifts or 0,a.coasts or 0
       r.localGas,r.localBrake,r.actualGas,r.actualBrake=a.gas/a.n,a.brake/a.n,a.g/a.n,a.b/a.n
     end
     r.vOut=a.vOut
@@ -157,7 +172,33 @@ local function propose(c,r,support)
   return true
 end
 
-function P.cross(m)
+-- Quarantine finished upstream observations only. A timing gap or
+-- rescue never promotes a pending change. Wait for the official verdict.
+function P.prefix(m,rescue)
+  if not m or not m.searching or not m.index then return end
+  local endAt=m.index-(rescue and math.ceil(600/m.width) or 1)
+  if endAt<2 then return end
+  local rows={}
+  for i=0,endAt do
+    local a=m.rows[i]
+    if a and not a.badLine and not Line.locked(m,i) and not m.cells[i].hold then rows[i]=a end
+  end
+  return rows
+end
+
+function P.resume(m,rows)
+  if not rows then return end
+  local count=0
+  for i=0,m.n-3 do
+    local r=window(rows,i,m.n,nil)
+    local c=m.cells[i]
+    if r and not c.hold and not c.watch and not c.pending and not c.probe
+        and propose(c,r,m.support or .5) then count=count+1 end
+  end
+  m.log(('practice prefix proposals=%d promotions=0'):format(count))
+end
+
+function P.cross(m,remaining)
   if m.decel and #m.decel>=6 then
     table.sort(m.decel)
     local high=m.decel[math.ceil(.85*#m.decel)]
@@ -168,12 +209,21 @@ function P.cross(m)
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
   for i=0,m.n-1 do
     local c=m.cells[i]
+    c.fresh=nil
     local seam=i>=m.n-2
     local r
     if seam then
       if m.tail then r=window(m.tail,i,m.n,m.rows) end
     else r=window(m.rows,i,m.n,nil) end
-    if c.probe then
+    if Line.locked(m,i) then
+      -- Same load and pedal policy in all three passes.
+    elseif c.watch then
+      if r then
+        c.watch=c.watch-1
+        if c.watch<=0 then c.watch=nil end
+      end
+      c.hold=nil
+    elseif c.probe then
       Search.score(m,c,r,i)
     elseif c.hold then
       c.hold=nil
@@ -192,6 +242,7 @@ function P.cross(m)
         local gain=(old.seconds-r.seconds)/old.seconds
         if acted then observed=observed+1 else blocked=blocked+1 end
         if acted and gain>.003 then
+          c.fresh=true
           c.previous,c.base=c.base,c.value
           c.visits,c.stalled=c.visits+1,false
           better=better+1
@@ -209,7 +260,9 @@ function P.cross(m)
       end
       -- Wrapped windows need two crossings. Use the existing load trial
       -- there and never attribute an incomplete pedal observation.
-      if not retry and not seam and i-lastPedal>=3 and Search.offer(c,r,m.support or .5) then
+      -- Extra pressure trials displace load learning, even when the
+      -- actuator cannot apply them. Leave normal braking feedback intact.
+      if not retry and not seam and i-lastPedal>=3 and r.press<3 and Search.offer(c,r,m.support or .5) then
         lastPedal=i
         c.stalled=false
       elseif not retry then
@@ -220,9 +273,14 @@ function P.cross(m)
     end
     if c.pending or c.probe then nextCount=nextCount+1 end
   end
+  Line.cross(m,remaining)
+  if m.route and m.route.phase==1 then
+    nextCount=0
+    for _,c in pairs(m.cells) do if c.pending or c.probe then nextCount=nextCount+1 end end
+  end
   m.tail,m.rows=m.rows,{}
   m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0
-  if m.quiet>=3 or nextCount==0 and m.quiet>=2 then
+  if not m.route and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
     P.abort(m)
     m.searching=false
     nextCount=0

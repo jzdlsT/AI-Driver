@@ -13,6 +13,7 @@ function S.observe(a,f)
     a.press=(a.press or 0)+1
   elseif f.brake==0 and f.filter=='none' and f.gas<.9 and f.rawGas and f.rawGas<.92 then
     a.lifts=(a.lifts or 0)+1
+    if f.rawGas<.05 and f.observedGas<.1 then a.coasts=(a.coasts or 0)+1 end
   end
 end
 
@@ -24,7 +25,8 @@ function S.offer(c,r,support)
   elseif r.lifts>=3 and r.localBrake<.025 then kind='hold' end
   if not kind then return false end
   -- Let the broad load test go first where it is still informative.
-  if r.need>=.035 and not c.stalled then return false end
+  if r.need>=.035 and not c.stalled and not
+    (kind=='hold' and (r.coasts or 0)>=3 and r.localGas<.45 and (c.visits or 0)>=3) then return false end
   local step=(c.step or {})[kind] or (.12+.18*support)
   local accepted=c.learned and c.learned[kind] or 0
   if step<.012 or accepted>=1 then return false end
@@ -62,29 +64,33 @@ end
 
 -- Apply only during stable solo discovery, upstream of all final guards.
 function S.apply(m,d,c,g,b,spare,brake)
-  d.pedal063,d.pending063=nil,nil
+  d.pedal063,d.pending063,d.pedalBlock=nil,nil,nil
+  if m then d.pedalBlock="state" end
   if not m or not d.trials.ready or d.probe or c.v<10
       or c.disconnected or c.assisted or c.gear<1 or d.locked or d.gap
       or c.unstable or (c.spin or 0)>.04 or d.slip>1 or abs(d.beta or 0)>.03
       or abs(d.error)>1.3 or abs(d.steer)>.14 then return g,b end
   local x=c.s*d.t.length/m.width
   local cell=m.cells[math.floor(x)%m.n]
+  d.pedalBlock=nil
   if not cell or cell.hold or not (cell.probe or cell.learned) then return g,b end
   local kind=b>0 and 'press' or 'hold'
   local probe=cell.probe and cell.probe.kind==kind and cell.probe
   local amount=(cell.learned and cell.learned[kind] or 0)+(probe and probe.step or 0)
-  if amount<=0 then return g,b end
+  if amount<=0 then d.pedalBlock="mismatch" return g,b end
+  d.pedalBlock="reserve"
   local w=amount*unit(5*min(x%1,1-x%1))*unit(1-d.utilization^2)
   local ng,nb=g,b
   if b>0 then
     if d.committed and b>.1 and b>=d.brake and abs(d.steer)<.05 then
       nb=min(brake/d.stopping,b+w*b*(1-b))
     end
-  elseif spare>0 and not d.committed and d.brake==0 and (d.release or 0)<=0 then
-    ng=g+w*(1-g)*unit(spare)
+  elseif spare>-.5 and not d.committed and d.brake==0 and (d.release or 0)<=0 then
+    ng=g+w*(1-g)*(spare>0 and unit(spare) or 0)
+    if g<.05 then ng=max(ng,g+w*(1-g)*unit((spare+.5)/1.5)) end
   end
   if ng-g>.001 or nb-b>.001 then
-    d.pedal063=kind
+    d.pedal063,d.pedalBlock=kind,nil
     -- Require a downstream command before marking a proposal as applied.
     if probe then d.pending063={probe=probe,gas=g,brake=b} end
   end

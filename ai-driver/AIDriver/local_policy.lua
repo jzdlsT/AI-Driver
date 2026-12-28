@@ -82,10 +82,14 @@ function M.aim(d,c,i,last,look,x,z)
     j=(j+1)%n
   until j==i
   if lo>hi then return x,z end
+  -- The incoming target already includes any parallel line displacement.
+  -- Clip the total displacement, then add just the incremental change.
+  local prior=d.aimOffset or 0
+  offset=offset+prior
   local target=max(lo,min(hi,offset+extra))
   if probe and abs(target-max(lo,min(hi,offset)))>.045 then probe.used=true end
   local a,b=p[last],p[(last+1)%n]
   d.aimOffset,d.pathError=target,d.error-target
-  return x-target*(b.z-a.z)/a.ds,z+target*(b.x-a.x)/a.ds
+  return x-(target-prior)*(b.z-a.z)/a.ds,z+(target-prior)*(b.x-a.x)/a.ds
 end
 return M

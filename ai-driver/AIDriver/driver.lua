@@ -158,7 +158,7 @@ function D.scan(ray,vehicle)
   return front,rear,left,right,ground
 end
 
--- No lap credit until the next line crossing. Approach at a shallow angle,
+-- Keep rescue separate from the game verdict. Approach at a shallow angle,
 -- stop before changing direction, and only reverse with rear clearance.
 local function recover(d,c,dt,i,u,offset,alignment)
   local r=d.recovery

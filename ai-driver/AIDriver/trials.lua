@@ -140,8 +140,8 @@ function T.enablePractice(t)
   t.practice=Practice.new(t.length,t.log)
 end
 
-function T.invalidate(t,at)
-  Practice.fail(t.practice,at)
+function T.invalidate(t,at,approaches)
+  Practice.fail(t.practice,at,approaches)
   for _,h in pairs(t.history) do
     if h.small and abs((at-h.small.at+t.length/2)%t.length-t.length/2)<max(100,h.small.span) then
       h.small=nil
@@ -170,8 +170,11 @@ function T.abort(t,why)
   -- read accepted experience, independently of the scoring latch.
   t.restoreAge=why=='clock-gap' and t.ready and t.practice and not t.cooldown and 0 or nil
   t.restore=nil
-  Practice.abort(t.practice)
   local severe=why=='rescue' or why=='spin'
+  if (severe or why=='clock-gap') and t.ready then
+    t.closed=Practice.prefix(t.practice,severe)
+  elseif not severe and why~='clock-gap' then t.closed=nil end
+  Practice.abort(t.practice)
   for _,z in ipairs(t.zones) do
     -- A fault after a finished window invalidates its comparison without
     -- blaming a distant action for an unrelated mistake.
@@ -297,7 +300,9 @@ end
 
 -- Official validity is known only after crossing. No result is applied until
 -- the covering lap (including a wrapped tail) has been accepted.
-function T.cross(t,model,valid,remaining)
+function T.cross(t,model,valid,remaining,timed)
+  local closed=t.closed
+  t.closed=nil
   if t.disabled then return end
   if t.paused then
     summary(t,'paused')
@@ -329,6 +334,7 @@ function T.cross(t,model,valid,remaining)
         log(t,'discovery outlap=%d frames=%d',#candidates,#t.outlap)
       end
     end
+    if timed and closed and not t.cooldown then Practice.resume(t.practice,closed) end
     t.outlap,t.started=nil,true
     t.ready,t.rows,t.prev=true,{},nil
     t.short.pending=nil
@@ -342,7 +348,7 @@ function T.cross(t,model,valid,remaining)
     return
   end
   if t.practice and t.practice.searching then
-    Practice.cross(t.practice)
+    Practice.cross(t.practice,remaining)
     t.faults,t.stage=0,'探索'
     if t.practice.searching then
       t.rows={}

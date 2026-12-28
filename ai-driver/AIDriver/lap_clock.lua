@@ -27,4 +27,10 @@ function L.finish(d,count,length)
   d.firstLine,d.awaitStart=nil,nil
   return covered,attempt,attempt and full
 end
+-- Only the simulator decides legality. Completeness belongs to our clock,
+-- and an intervention can invalidate an experiment without losing the time.
+function L.verdict(complete,legal,ms,driven,dirty)
+  local timed=complete and legal==true and ms>0 and driven==true
+  return timed,timed and not dirty
+end
 return L

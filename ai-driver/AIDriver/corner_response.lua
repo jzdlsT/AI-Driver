@@ -9,15 +9,21 @@ end
 -- Estimate the upstream approach from the speed and braking actually seen.
 -- Do not classify a stall, exit spin or a clean slide as a missed entry.
 local function missed(m,d,c,s)
-  local speed,pressure=c.v,0
+  local speed,pressure,upstream=c.v,0,0
   for _,p in ipairs(m.history) do
     local age=d.time-p.time
     if age>=0 and age<9 and (s-p.at)%m.length<min(600,m.length*.45) then
       speed=max(speed,p.v)
       if age<4 then pressure=max(pressure,p.brake) end
+      -- A long slide may carry the car beyond the four-second pedal
+      -- history. Require a faster, braked entry inside its stopping horizon.
+      local run=(s-p.at)%m.length
+      if p.v>c.v+5 and run<p.v^2/(1.3*max(3,d.ax052 or 6))+p.v*.65+35 then
+        upstream=max(upstream,p.brake)
+      end
     end
   end
-  if speed<20 or pressure<.1 or d.gap or d.discontinuity or c.gear==-1 or c.v<3
+  if speed<20 or max(pressure,upstream)<.1 or d.gap or d.discontinuity or c.gear==-1 or c.v<3
     or (c.spin or 0)>.12 and (d.gas or 0)>.3 then return end
   local reach=min(m.length*.44,speed^2/(1.3*max(3,d.ax052 or 6))+speed*.65+35)
   local a={at=s,reach=reach,loss=.20}
@@ -98,7 +104,7 @@ function C.observe(m,d,c,dt)
       m.policies[key]=nil
     end
   end
-  if (a.penalty or 0)>=.48 then return end
+  if (a.penalty or 0)>=.48 then return recovery end
   local severity=recovery and .18 or (a.hits==1 and .065 or .09)
   a.penalty=min(.48,(a.penalty or 0)+severity)
   local reach=max(45,c.v*2.4,c.v*c.v/13+c.v*.45)

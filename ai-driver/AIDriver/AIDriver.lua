@@ -573,7 +573,7 @@ local function trialFrame(tests,d,c)
   local heading=(math.atan2 or math.atan)(dx*c.fz-dz*c.fx,dx*c.fx+dz*c.fz)
   Trials.frame(tests,{distance=c.s%1*t.length,time=d.time,heading=heading,
     left=a.freeLo,right=a.freeHi,shock=d.wheelShock,
-    offset=d.error,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
+    offset=d.error,lineOffset=d.lineOffset,merging=d.merging,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
     forwardX=c.fx,forwardZ=c.fz,
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
     driveLayout=t.vehicle.drive,carryRoom=d.carryRoom,
@@ -751,7 +751,7 @@ local function tick(dt)
   if d.corner and not d.mixed and not d.finishing and not d.pit and not d.stopAfter and not d.changed and not c.override then
     local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
     if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
-    elseif changed and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length) end
+    elseif changed and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length,d.recovery and d.corner.approaches) end
   elseif d.changed then
     d.corner=nil
   end
@@ -825,6 +825,7 @@ local function tick(dt)
     return
   end
   local r=d.recovery
+  if r then d.hadRescue=true end
   if r and r.left and (prior~=d.mode or d.time>=(r.nextProbe or 0)) then
     r.nextProbe=d.time+.5
     ac.log(('AIDriver probe t=%.2f front=%.2f rear=%.2f left=%.2f right=%.2f ground=%d offset=%.2f turn=%d backed=%.2f try=%d forward=%.2f rpm=%.0f hill=%s noGain=%.2f'):
@@ -913,17 +914,19 @@ local function tick(dt)
       d.attempts=d.attempts+1
       event(('training attempt=%d goal=%d'):format(d.attempts,d.goal))
     end
-    local ok=complete and not d.dirty and car.isLastLapValid and car.previousLapTimeMs>0 and d.hasGas
+    local timed,ok=LapClock.verdict(complete,car.isLastLapValid,car.previousLapTimeMs,d.hasGas,d.dirty)
     if d.trials then
       experiment(d,Trials.cross,track.dash.model,ok and not d.mixed and not d.shiftFault,
-        d.goal>0 and d.goal-d.attempts or nil)
+        d.goal>0 and d.goal-d.attempts or nil,timed and not d.changed and not d.shiftFault)
     end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
-      car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.dirty==true)))
-    if ok then
+      car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.hadRescue==true))..' clean='..tostring(ok))
+    if timed then
       last=car.previousLapTimeMs
       best=best==0 and last or math.min(last,best)
       valid=valid+1
+    end
+    if ok then
       if not track.freeze and not d.mixed then S.cleanLap(track) end
       why='hold'
       if track.dash then why=track.freeze and 'fixed' or 'response'
@@ -983,7 +986,7 @@ local function tick(dt)
       traceLog(('coverage lap=%d reason=%s drive/brake/coast %s'):format(car.lapCount,b.reason,table.concat(summary,' ')))
     else detail=('pace=%.3f used=%.3f'):format(pace,used) end
     log(('CROSS count=%d valid=%s ACms=%d covered=%.1f maxError=%.2f slip=%.2f latG=%.2f %s why=%s memory=%s'):
-      format(car.lapCount,tostring(ok),car.previousLapTimeMs,covered,d.peakError,d.peakSlip,d.peakLat,detail,why,saved))
+      format(car.lapCount,tostring(timed),car.previousLapTimeMs,covered,d.peakError,d.peakSlip,d.peakLat,detail,why,saved))
     -- Never change the envelope midway through a reference/trial/reference set.
     local round=d.trials and d.trials.model and d.trials.round
     if track.dash and not track.freeze and not d.mixed and (not round or round~=d.capRound) then
@@ -998,6 +1001,7 @@ local function tick(dt)
     if d.corner and (not d.trials or d.trials.disabled) then Corner.cross(d.corner,ok) end
     d.mixed,d.verifiedClock=d.changed,nil
     d.lap,d.lastCross,d.peakSlip,d.peakError,d.peakLat,d.hasGas=car.lapCount,d.progress,0,0,0,false
+    d.hadRescue=d.recovery~=nil
     d.dirty=d.recovery~=nil or d.blocked~=nil or d.shiftAbort==true
     d.shiftFault=d.dirty and d.shiftFault or nil
     if d.stopAfter or (d.goal>0 and d.attempts>=d.goal) then
@@ -1322,4 +1326,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.3')
+log('Ready 0.6.4')

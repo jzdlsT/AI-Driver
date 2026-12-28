@@ -24,7 +24,7 @@ end
 function L.note(t,msg)
   if msg:match('^CROSS ') then
     add(t,'laps',16,msg:match('^(.-) samples=') or msg:sub(1,170))
-  elseif msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
+  elseif msg:match('^line ') or msg:match('^verdict ') or msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
     or msg:match('^effect ') or msg:match('^response ') or msg:match('^explore ') or msg:match('^score ') or msg:match('^guard ') or msg:match('^repeat ')
     or msg:match('^pause ') or msg:match('^health ') or msg:match('^discovery ')
     or msg:match('^interrupt ') or msg:match('^cancel ') or msg:match('^shift timeout')
@@ -46,8 +46,8 @@ end
 -- Separate from AD51 incident clips. The ordinal and activation ID
 -- distinguish old slots after a restart. Never use these rows for learning.
 local function control(t,d,c)
-  if not d.look or d.finishing or d.recovery or d.pit then return end
-  if not d.gasTest and not d.pedal063 and c.v<35 then return end
+  if d.finishing or d.recovery or d.pit then return end
+  if not d.gasTest and not d.pedal063 and not d.merging and not d.parallel and c.v<35 then return end
   if t.lastControl and d.time-t.lastControl<.09 then return end
   t.lastControl=d.time
   local cause=d.locked and 'lock' or c.assisted and 'assist'
@@ -55,10 +55,14 @@ local function control(t,d,c)
     or d.urgent and 'deficit' or d.filter~='none' and d.filter or d.limit or '-'
   t.block=t.block or {('AD52 %d block=%d'):format(t.id,t.db.blocks)}
   t.block[#t.block+1]=('B %.2f %.5f %.2f %.2f %.4f %.4f %.2f %.2f %.2f %.2f %.2f %.2f %.3f %.3f %.3f %.3f %.3f %.3f %s %s'):format(
-    d.time,c.s,c.v,d.look,d.yawTrim or 0,d.steer,d.reserve or 0,d.need052 or 0,d.measured or -99,
+    d.time,c.s,c.v,d.look or 0,d.yawTrim or 0,d.steer,d.reserve or 0,d.need052 or 0,d.measured or -99,
     d.available052 or 0,d.force052 or 0,d.previewScale or 1,d.rawBrake or 0,d.brake,c.actualBrake or -1,
     d.rawGas or 0,d.gas,c.actualGas or -1,cause,d.gasTest or d.pedal063 or '-')..(' %.3f %.3f %.2f %.2f'):format(
       d.refGas063 or 0,d.refBrake063 or 0,d.entryDecel or 0,d.responseError or 0)
+    ..(' %s %.2f %.2f %.3f %.3f %.3f %s %s'):format(
+      d.merging and 'merge' or d.parallel and 'parallel' or 'follow',d.preview or 0,d.envelope or 0,
+      d.constraintGain or 1,d.constraintTrial or 1,d.lineOffset or 0,d.pedalBlock or '-',
+      not d.practice and 'off' or d.readOnly and 'accepted' or 'open')
   if #t.block>=33 then saveBlock(t) end
 end
 function L.flush(t,reason)
