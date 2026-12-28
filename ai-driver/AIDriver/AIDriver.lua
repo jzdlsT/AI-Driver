@@ -1,5 +1,6 @@
 -- Standalone CSP application. No input hooks, simulated keys, physics edits or built-in AI.
 local D=require('./driver')
+local LapClock=require('./lap_clock')
 local S=require('./speed_plan')
 local M=require('./experience')
 local G=require('./gearbox')
@@ -419,6 +420,7 @@ local function start(fromPit,resuming)
   state.lap=car.lapCount
   state.gameValid=car.isLapValid
   state.lastCross=nil
+  state.awaitStart=sim.raceSessionType==ac.SessionType.Hotlap and state.lap==0 and not pit and not resuming
   state.nextLog=0
   state.peakLat=0
   state.throttleOverride=0
@@ -609,6 +611,7 @@ local function tick(dt)
     d.last,d.index,d.stall,d.integral,d.accel,d.discontinuity=nil,nil,0,0,0,true
     d.steer,d.gas,d.brake=0,0,0
     d.lap,d.lastCross,d.dirty=car.lapCount,nil,true
+    d.awaitStart,d.firstLine=nil,nil
   end
   local load,slip,grip,spin,cold,lockSlip,rearLock=0,0,0,0,0,0,0
   for i=0,3 do
@@ -886,16 +889,22 @@ local function tick(dt)
   end
   if car.gas>.05 then d.hasGas=true end
   assert(not Controls.lost(d,c,input,dt),'Control input not accepted')
+  if LapClock.start(d,c,car.lapCount,dt,track.length) then
+    log(('TIMING_START count=%d m=%.1f t=%.3f'):format(d.lap,d.firstLine,d.time))
+    d.peakError,d.peakSlip,d.peakLat,d.hasGas=0,0,0,false
+    if d.trials and not d.trials.ready and not d.trials.paused then
+      experiment(d,Trials.cross,track.dash.model,false,d.goal>0 and d.goal or nil)
+    end
+  end
   if car.lapCount~=d.lap then
     local used,why,saved=pace,'partial','skipped'
-    local covered=d.progress-(d.lastCross or 0)
-    local complete=d.lastCross~=nil and car.lapCount==d.lap+1 and covered>=track.length*.975 and covered<track.length*1.025
+    local covered,attempt,complete=LapClock.finish(d,car.lapCount,track.length)
     if d.goal>0 and car.lapCount~=d.lap+1 then
       d.finishing,d.dirty=true,true
       input.gas,input.gearUp,input.gearDown,input.requestedGearIndex=0,false,false,0
       event('training lap counter discontinuity, stopping')
     end
-    if d.lastCross and car.lapCount==d.lap+1 and hand.mode=='training' then
+    if attempt and hand.mode=='training' then
       d.attempts=d.attempts+1
       event(('training attempt=%d goal=%d'):format(d.attempts,d.goal))
     end
@@ -922,7 +931,7 @@ local function tick(dt)
         why=d.peakError>3 and 'offset' or 'slip'
       end
     elseif complete then why=d.shiftFault and 'gearbox' or d.dirty and 'recovery' or 'invalid' end
-    if track.search and d.lastCross and car.lapCount==d.lap+1 then
+    if track.search and attempt then
       local s=track.search
       local decision
       local exposure=s.exposure or 0
@@ -1308,4 +1317,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.1')
+log('Ready 0.6.1p1')

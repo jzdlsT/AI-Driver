@@ -1,0 +1,30 @@
+-- Hotlap starts timing at a forward crossing without incrementing lapCount.
+-- Practice, restarts and ordinary lap increments retain AC's counter gate.
+local L={}
+function L.start(d,c,count,dt,length)
+  if not d.awaitStart then return false end
+  if count~=d.lap or d.lastCross or d.dirty or d.recovery or d.pit or d.mixed
+      or d.finishing or d.gap or c.override or c.pit or d.discontinuity then
+    d.awaitStart=nil
+    return false
+  end
+  local prev=d.startSpline
+  d.startSpline=c.s
+  if not prev or prev<.95 or c.s>.05 or dt<=0 or dt>.2 then return false end
+  local step=(1-prev+c.s)*length
+  if c.v<=0 or (c.forward or 0)<=0 or step<=0 or step>c.v*dt*1.6+2 then return false end
+  d.awaitStart=nil
+  d.firstLine=d.progress-c.s*length
+  return true
+end
+
+function L.finish(d,count,length)
+  local nextLap=count==d.lap+1
+  local covered=d.progress-(d.lastCross or d.firstLine or 0)
+  local full=nextLap and covered>=length*.975 and covered<length*1.025
+  local first=d.firstLine~=nil and full
+  local attempt=nextLap and (d.lastCross~=nil or first)
+  d.firstLine,d.awaitStart=nil,nil
+  return covered,attempt,attempt and full
+end
+return L

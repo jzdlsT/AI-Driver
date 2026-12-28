@@ -20,6 +20,14 @@ def results():
 
 
 class TestAudit(unittest.TestCase):
+    def test_hotlap_timing_start(self):
+        s=sample()
+        s[2]='AIDriver | TIMING_START count=0 m=400 t=12'
+        s[-1]=s[-1].replace('count=2','count=1')
+        self.assertEqual(match_results(inspect_log(s),results(),True)['matched'],1)
+        s[2]=s[2].replace('count=0','count=1')
+        self.assertEqual(match_results(inspect_log(s),results(),True)['matched'],0)
+
     def test_repeated_counter_after_cut(self):
         ok, cut = 'LAP VALID: 1 CUTS:0, COUNT: 2', 'LAP VALID: 0 CUTS:1, COUNT: 2'
         for rows, expected in [([ok, cut],1),([ok,cut,cut],1),([cut,ok],0),([ok,cut,ok],0)]:

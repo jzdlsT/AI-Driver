@@ -46,6 +46,10 @@ def inspect_log(lines):
             continue
         data = dict(re.findall(r'(\w+)=(\S+)', msg))
         try:
+            if msg.startswith('TIMING_START ') and prev is None and start[3] == 0 and int(data['count']) == 0:
+                prev, rows = 0, []
+                entire, recovery = background, False
+                continue
             if msg.startswith('RUN '):
                 entire = entire and data.get('bg') == '1'
                 recovery |= data.get('mode', 'Drive') != 'Drive'
