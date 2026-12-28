@@ -166,6 +166,10 @@ function T.abort(t,why)
     t.pauseReason,t.paused=nil,false
   end
   for _,h in pairs(t.history) do h.small,h.wins=nil,0 end
+  -- A clock gap cancels every open comparison. The controller may later
+  -- read accepted experience, independently of the scoring latch.
+  t.restoreAge=why=='clock-gap' and t.ready and t.practice and not t.cooldown and 0 or nil
+  t.restore=nil
   Practice.abort(t.practice)
   local severe=why=='rescue' or why=='spin'
   for _,z in ipairs(t.zones) do
@@ -213,6 +217,7 @@ end
 function T.gate(t,reason,dt,moving)
   if t.disabled then return end
   reason=reason or nil
+  if reason and reason~='clock-gap' then t.restoreAge,t.restore=nil,nil end
   local terminal=reason=='finish' or reason=='takeover' or reason=='profile'
   if terminal then T.abort(t,reason) return end
   if t.pauseReason~=reason then
@@ -299,6 +304,7 @@ function T.cross(t,model,valid,remaining)
     if remaining==0 then T.abort(t,'finish') end
     return
   end
+  t.restoreAge,t.restore=nil,nil
   t.remaining=remaining
   if t.corner then
     t.corner.comparing=#t.zones>0

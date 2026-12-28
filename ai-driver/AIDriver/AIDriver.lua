@@ -1,6 +1,7 @@
 -- Standalone CSP application. No input hooks, simulated keys, physics edits or built-in AI.
 local D=require('./driver')
 local LapClock=require('./lap_clock')
+local PedalSearch=require('./pedal_search')
 local S=require('./speed_plan')
 local M=require('./experience')
 local G=require('./gearbox')
@@ -726,13 +727,15 @@ local function tick(dt)
   if d.trials and not d.trials.disabled then
     local t=d.trials
     local gap=dt>.20 or (c.clock and t.clock and (c.clock<t.clock or c.clock-t.clock>200))
+    local backward=c.clock and t.clock and c.clock<t.clock
     t.clock=c.clock
-    local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and 'clock-gap'
+    local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and not d.verifiedClock and 'clock-gap'
       or d.shiftFault and 'gearbox' or c.override and 'takeover'
       or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
     -- A false camera predicate is normal cockpit operation, not a pause.
     local eligible=not d.pit and not d.dirty and not d.recovery
     experiment(d,Trials.gate,stop,dt,eligible and c.v>=5)
+    if backward or car.isLapValid==false then t.restoreAge,t.restore=nil,nil end
     if not eligible then t.short.pending,t.feedback,t.recent,t.outlap=nil,nil,nil,nil end
     if not t.paused and t.ready and eligible then experiment(d,Trials.prepare,d,c) end
   end
@@ -883,6 +886,7 @@ local function tick(dt)
     input.gas=input.gas*alpha
     if alpha>=1 then d.resumeTime=nil end
   end
+  PedalSearch.executed(d,input.gas,input.brake)
   if track.dash then instrument(d,c) end
   if d.trials and not d.trials.disabled and not d.trials.paused and not d.pit
       and not d.recovery and not d.finishing and not d.mixed and not d.dirty and not c.override then
@@ -992,7 +996,7 @@ local function tick(dt)
       if d.trials then d.trials.corner=d.corner end
     end
     if d.corner and (not d.trials or d.trials.disabled) then Corner.cross(d.corner,ok) end
-    d.mixed=d.changed
+    d.mixed,d.verifiedClock=d.changed,nil
     d.lap,d.lastCross,d.peakSlip,d.peakError,d.peakLat,d.hasGas=car.lapCount,d.progress,0,0,0,false
     d.dirty=d.recovery~=nil or d.blocked~=nil or d.shiftAbort==true
     d.shiftFault=d.dirty and d.shiftFault or nil
@@ -1318,4 +1322,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.2')
+log('Ready 0.6.3')

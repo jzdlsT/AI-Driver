@@ -38,6 +38,14 @@ function A.guide(d,c,i,dt,normal)
   return d.look
 end
 
+-- Solve the force balance continuously through the lift boundary.
+-- Blend to zero before committing the brake on a substantial approach.
+function A.drive(spare,loss,engine,thrust,approach)
+  local g=unit((spare+loss+engine)/max(.1,thrust+engine))
+  if approach then g=g*unit((spare-.65)/max(1,loss+engine)) end
+  return g
+end
+
 -- Lead compensation against rotation relative to the local tangent.
 -- Never oppose a commanded corner merely because yaw rate is nonzero.
 function A.damp(d,c,i,demand,cfg)

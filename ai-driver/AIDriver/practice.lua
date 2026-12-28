@@ -1,12 +1,38 @@
 -- Session-only exploration for solo practice. An experiment changes the
 -- local combined-load hypothesis, never a pedal, lap pace or speed target.
 local P={}
+local Search=require('./pedal_search')
 local floor,abs,max,min=math.floor,math.abs,math.max,math.min
 function P.new(length,log)
   local n=max(8,floor(length/55+.5))
   local m={n=n,width=length/n,log=log,cells={},rows={},searching=true,quiet=0}
   for i=0,n-1 do m.cells[i]={base=1,value=1,visits=0} end
   return m
+end
+
+-- Only for a short, continuous loss of frame timing. Never write ready:
+-- observations on either side of a gap cannot become one scored attempt.
+function P.restore(t,d,c,dt,alignment,span)
+  if not t or not t.restoreAge then return end
+  if t.disabled or t.cooldown or t.ready or d.recovery or d.finishing or d.stopAfter
+    or d.changed or d.dirty or d.discontinuity or d.pit or d.merging or d.shiftFault
+    or c.out~=0 or c.override or c.pit or c.unstable or c.v<5 or (c.forward or 0)<0
+    or span>.85 or dt<=0 or (d.gap and not d.gap.verified)
+    or (d.mixed and not d.verifiedClock) then
+    t.restoreAge,t.restore=nil,nil
+    return
+  end
+  if t.paused or d.gap or span>.12 or alignment<.94 or abs(d.error)>1.5
+    or d.locked or abs(d.beta or 0)>.04 or (d.slip or 0)>1.1 then
+    t.restoreAge,t.restore=0,nil
+    return
+  end
+  t.restoreAge=t.restoreAge+dt
+  local amount=min(1,(t.restoreAge-.30)/.45)
+  if amount>0 then
+    if not t.restore then t.log('practice restored=accepted-only scoring=off') end
+    t.restore=amount
+  end
 end
 
 -- Interpolate around the lap seam, also for the braking preview ahead.
@@ -43,6 +69,7 @@ function P.sample(m,f)
   local position=f.distance-i*m.width
   if not a.start and position<.25*m.width then a.start=f.time-position/f.speed end
   if position>.75*m.width then a.finish=f.time+(m.width-position)/f.speed end
+  Search.observe(a,f)
   if f.interrupted or not f.observedGas or not f.observedBrake then m.last=nil return end
   -- Strong, settled deceleration is evidence that a driver can correct
   -- an optimistic entry. It is not a lateral grip measurement.
@@ -72,6 +99,7 @@ function P.abort(m)
   if not m then return end
   m.rows,m.tail,m.last,m.decel,m.index={},nil,nil,nil,nil
   for _,c in pairs(m.cells) do
+    c.probe=nil
     if c.pending then reset(c) end
   end
 end
@@ -91,6 +119,7 @@ function P.fail(m,s)
       c.previous=nil
     end
     reset(c)
+    c.probe,c.learned,c.step=nil,nil,nil
     c.hold=true
   end
   m.log(('practice fault=%.1f cell=%d'):format(s,i))
@@ -106,7 +135,12 @@ local function window(rows,i,n,nextRows)
     if not a or a.n<3 or not a.start or not a.finish or a.finish<=a.start then return end
     r.seconds=r.seconds+a.finish-a.start
     for _,k in ipairs({'g','b','gas','brake'}) do r[k]=r[k]+a[k]/a.n/3 end
-    if j==i then r.need,r.steer=a.need/a.n,a.steer/a.n end
+    if j==i then
+      r.need,r.steer=a.need/a.n,a.steer/a.n
+      r.vIn,r.press,r.lifts=a.vIn,a.press or 0,a.lifts or 0
+      r.localGas,r.localBrake,r.actualGas,r.actualBrake=a.gas/a.n,a.brake/a.n,a.g/a.n,a.b/a.n
+    end
+    r.vOut=a.vOut
   end
   return r
 end
@@ -130,6 +164,7 @@ function P.cross(m)
     m.support=high^4/(high^4+9.81^4)
   end
   m.decel,m.last,m.index=nil,nil,nil
+  local lastPedal=-3
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
   for i=0,m.n-1 do
     local c=m.cells[i]
@@ -138,7 +173,9 @@ function P.cross(m)
     if seam then
       if m.tail then r=window(m.tail,i,m.n,m.rows) end
     else r=window(m.rows,i,m.n,nil) end
-    if c.hold then
+    if c.probe then
+      Search.score(m,c,r,i)
+    elseif c.hold then
       c.hold=nil
       m.rows[i]=nil
     elseif seam and c.wait then
@@ -156,12 +193,13 @@ function P.cross(m)
         if acted then observed=observed+1 else blocked=blocked+1 end
         if acted and gain>.003 then
           c.previous,c.base=c.base,c.value
-          c.visits=c.visits+1
+          c.visits,c.stalled=c.visits+1,false
           better=better+1
           reset(c)
         elseif acted and gain<-.008 or c.tries>=1 then
           if acted then c.bad=min(c.bad or c.value,c.value) end
           reset(c)
+          c.stalled=true
           retry=true -- collect the next reference back at baseline
         else
           c.tries,c.used=c.tries+1,false
@@ -169,11 +207,18 @@ function P.cross(m)
           retry=true
         end
       end
-      if not retry and propose(c,r,m.support or .5) then c.wait=seam end
+      -- Wrapped windows need two crossings. Use the existing load trial
+      -- there and never attribute an incomplete pedal observation.
+      if not retry and not seam and i-lastPedal>=3 and Search.offer(c,r,m.support or .5) then
+        lastPedal=i
+        c.stalled=false
+      elseif not retry then
+        if propose(c,r,m.support or .5) then c.wait=seam end
+      end
     elseif c.pending then
       reset(c)
     end
-    if c.pending then nextCount=nextCount+1 end
+    if c.pending or c.probe then nextCount=nextCount+1 end
   end
   m.tail,m.rows=m.rows,{}
   m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0

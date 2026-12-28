@@ -47,7 +47,7 @@ end
 -- distinguish old slots after a restart. Never use these rows for learning.
 local function control(t,d,c)
   if not d.look or d.finishing or d.recovery or d.pit then return end
-  if not d.gasTest and c.v<35 then return end
+  if not d.gasTest and not d.pedal063 and c.v<35 then return end
   if t.lastControl and d.time-t.lastControl<.09 then return end
   t.lastControl=d.time
   local cause=d.locked and 'lock' or c.assisted and 'assist'
@@ -57,7 +57,8 @@ local function control(t,d,c)
   t.block[#t.block+1]=('B %.2f %.5f %.2f %.2f %.4f %.4f %.2f %.2f %.2f %.2f %.2f %.2f %.3f %.3f %.3f %.3f %.3f %.3f %s %s'):format(
     d.time,c.s,c.v,d.look,d.yawTrim or 0,d.steer,d.reserve or 0,d.need052 or 0,d.measured or -99,
     d.available052 or 0,d.force052 or 0,d.previewScale or 1,d.rawBrake or 0,d.brake,c.actualBrake or -1,
-    d.rawGas or 0,d.gas,c.actualGas or -1,cause,d.gasTest or '-')
+    d.rawGas or 0,d.gas,c.actualGas or -1,cause,d.gasTest or d.pedal063 or '-')..(' %.3f %.3f %.2f %.2f'):format(
+      d.refGas063 or 0,d.refBrake063 or 0,d.entryDecel or 0,d.responseError or 0)
   if #t.block>=33 then saveBlock(t) end
 end
 function L.flush(t,reason)

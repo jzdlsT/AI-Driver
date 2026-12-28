@@ -1,5 +1,6 @@
 -- Distance-domain longitudinal control. SI units. No AC, UI, or speed-plan lookup.
 local M={}
+local Search=require('./pedal_search')
 local Actions=require('./trial_actions')
 local Exit=require('./exit_response')
 local Axle=require('./axle_response')
@@ -81,6 +82,10 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
           local at=c.s*t.length+s
           local confirmed=Practice.factor(d.practice,at,true)
           local proposal=Practice.factor(d.practice,at)
+          if d.trials.restore then
+            confirmed=1+(confirmed-1)*d.trials.restore
+            proposal=confirmed
+          end
           if gain<1 then proposal=confirmed end
           q.reference=q.cap*gain*confirmed
           gain=gain*proposal
@@ -172,6 +177,12 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
     force=min(brake,force+topup)
     if d.t.policy=='self' then d.force052=force end
     if force>1 then return 0,force/d.stopping,spare,q end
+  end
+  if d.t.policy=='self' then
+    -- Net a = g*(thrust+engine) - rolling/grade - engine. Use actual
+    -- thrust here: combined grip limits the command separately below.
+    -- A committed deceleration remains a lift even below brake onset.
+    return Approach.drive(spare,loss,engine,d.thrust,strong or d.committed),0,spare,q
   end
   if spare<.65 then return 0,0,spare,q end
   return clamp((spare+loss)/power,0,1),0,spare,q
@@ -283,8 +294,8 @@ function M.step(d,c,dt,i,u)
   local base,aero,ay,ax,stopFactor
   if t.policy=='self' then
     local tests=d.trials
-    d.practice=tests and tests.ready and not tests.disabled and not tests.paused
-      and not d.dirty and not d.changed and not d.mixed and not d.recovery and not d.merging
+    d.practice=tests and (tests.ready or tests.restore) and not tests.disabled and not tests.paused
+      and not d.dirty and not d.changed and (not d.mixed or d.verifiedClock) and not d.recovery and not d.merging
       and not d.finishing and not d.stopAfter and c.out==0 and not c.override and tests.practice or nil
     follow(d,c,dt)
     base=(t.vehicle.lateral or 6.2)*1.17*factor
@@ -297,8 +308,9 @@ function M.step(d,c,dt,i,u)
       local gain=Corner.factor(d.corner,c.s*t.length,c.v,d.probe)
       if d.practice then
         local confirmed=Practice.factor(d.practice,c.s*t.length,true)
+        if tests.restore then confirmed=1+(confirmed-1)*tests.restore end
         d.referenceAy=ay*max(1,gain)*confirmed
-        gain=max(1,gain)*(gain>=1 and Practice.factor(d.practice,c.s*t.length) or confirmed)
+        gain=max(1,gain)*(gain>=1 and not tests.restore and Practice.factor(d.practice,c.s*t.length) or confirmed)
       end
       ay=ay*max(1,gain)
     end
@@ -348,6 +360,8 @@ function M.step(d,c,dt,i,u)
   d.force052,d.urgent,d.need052,d.entryDecel=0,false,0,nil
   d.available052,d.ax052,d.utilization=brake,ax,utilization
   local g,b,reserve,q=fn(d,c,n,k,power,brake,loss,engine,dt)
+  d.refGas063,d.refBrake063=g,b
+  g,b=Search.apply(d.practice,d,c,g,b,reserve,brake)
   d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
   -- Check opportunity on the unmodified proposal. This shadow request
   -- cannot mutate a live experiment, actuators, or any driver state.

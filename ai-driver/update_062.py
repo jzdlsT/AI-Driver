@@ -1,6 +1,6 @@
 """Upgrade the verified 0.6.1 or 0.6.1p1 plugin. Never modify AC driving settings."""
 import argparse
-from package_app import AC, REL, FILES_061, FILES_061P1, FILES
+from package_app import AC, REL, FILES_061, FILES_061P1, FILES_062 as FILES
 from update_030 import upgrade
 
 

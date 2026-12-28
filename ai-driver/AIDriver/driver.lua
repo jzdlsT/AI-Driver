@@ -13,6 +13,7 @@ end
 local Response=require('./response')
 local speed=require('./speed_plan')
 local dynamics=require('./dynamics')
+local Practice=require('./practice')
 local corridor=require('./corridor')
 local maneuver=require('./maneuver')
 local Local=require('./local_policy')
@@ -84,6 +85,7 @@ local function project(d,c,span)
         d.gap={metres=delta,seconds=span,verified=plausible}
         d.window,d.prevX,d.coasting,d.committed,d.beta=nil,nil,nil,false,0
         d.gapTime=.2
+        d.verifiedClock=plausible and not d.mixed
         d.mixed=true
         if not plausible then d.dirty=true end
       else d.discontinuity=true end
@@ -317,6 +319,7 @@ function D.step(d,c,dt)
   local a,b=t.p[i],t.p[(i+1)%t.n]
   local alignment=((b.x-a.x)*c.fx+(b.z-a.z)*c.fz)/a.ds
   if d.gap or d.recovery or d.finishing or span>.12 then Approach.reset(d) end
+  Practice.restore(d.trials,d,c,dt,alignment,span)
   if d.finishing then
     local steer=maneuver.stop(d,c,i,alignment)
     d.steer=near(d.steer,steer,1.65,1.65,dt)

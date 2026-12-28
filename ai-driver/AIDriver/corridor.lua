@@ -19,8 +19,8 @@ function C.aim(d,c,i,last,look,tx,tz)
   end
   if abs(e)<=1.6 and not d.merging then
     local t=d.trials
-    if t and t.practice and t.practice.searching and t.ready and not t.disabled and not t.paused
-        and c.out==0 and not c.pit and not d.changed and not d.dirty and not d.mixed
+    if t and t.practice and t.practice.searching and (t.ready or t.restore) and not t.disabled and not t.paused
+        and c.out==0 and not c.pit and not d.changed and not d.dirty and (not d.mixed or d.verifiedClock)
         and not d.finishing and not d.stopAfter and not c.override then
       -- Follow the broad entry/apex/exit shape. Keep part of a parallel
       -- displacement if it also fits the next turn. Never push toward an edge.
@@ -32,7 +32,7 @@ function C.aim(d,c,i,last,look,tx,tz)
         distance=distance+p[j].ds
         j=(j+1)%n
       until distance>=look+c.v*.6 or j==i
-      local retain=.65/(1+(drift*look/max(4,c.v))^2)
+      local retain=.65*(t.restore or 1)/(1+(drift*look/max(4,c.v))^2)
       local offset=clamp(e*retain,lo,hi)
       a,b=p[last],p[(last+1)%n]
       d.aimOffset,d.pathError=offset,e-offset
