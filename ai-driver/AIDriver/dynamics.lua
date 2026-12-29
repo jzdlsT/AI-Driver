@@ -311,6 +311,7 @@ function M.step(d,c,dt,i,u)
       and not d.finishing and not d.stopAfter and not c.pit and not c.override and c.out<4
       and (not d.merging and c.out==0 or not c.unstable and abs(d.beta or 0)<.04
         and (d.slip or 0)<1.03 and (d.diverging or 0)<.65 and not d.gap) and tests.practice or nil
+    if tests and tests.restore and d.merging and not d.replanned then d.practice=nil end
     d.readOnly=d.merging or c.out>0 or tests and tests.restore
     follow(d,c,dt)
     base=(t.vehicle.lateral or 6.2)*1.17*factor

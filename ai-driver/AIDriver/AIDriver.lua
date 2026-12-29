@@ -1,6 +1,8 @@
 -- Standalone CSP application. No input hooks, simulated keys, physics edits or built-in AI.
 local D=require('./driver')
 local LapClock=require('./lap_clock')
+local Sectors=require('./sectors')
+local sectors
 local PedalSearch=require('./pedal_search')
 local S=require('./speed_plan')
 local M=require('./experience')
@@ -294,6 +296,7 @@ ac.onSessionStart(function()
   pending=nil
   if input then release('Session reset') end
   best,last,valid,pace,track=0,0,0,.92,nil
+  sectors=nil
   journal=nil
   memory,store,profile=nil,nil,nil
 end)
@@ -388,6 +391,7 @@ local function start(fromPit,resuming)
   if hand.mode=='training' and policy~='legacy' and policy~='self' and not fixed then track.search=Search.new(pace) end
   if policy~='legacy' and policy~='self' then track.vehicle.box=track.vehicle.box or {power={},down={}} end
   state=D.new(track,pace)
+  sectors=Sectors.new()
   if track.dash then
     local ok,obj=pcall(Archive.open,ac.storage,journal and journal.id,
       table.concat({carID,layout,profile or '-',hand.mode,fixed and 'fixed' or 'live'},' '))
@@ -899,7 +903,10 @@ local function tick(dt)
   end
   if car.gas>.05 then d.hasGas=true end
   assert(not Controls.lost(d,c,input,dt),'Control input not accepted')
-  if LapClock.start(d,c,car.lapCount,dt,track.length,clockSpan) then
+  local beam=LapClock.start(d,c,car.lapCount,dt,track.length,clockSpan)
+  local crossed=car.lapCount~=d.lap
+  local credited=false
+  if beam then
     if d.verifiedClock and not d.changed then d.mixed,d.verifiedClock=false,nil end
     log(('TIMING_START count=%d m=%.1f t=%.3f'):format(d.lap,d.firstLine,d.time))
     d.peakError,d.peakSlip,d.peakLat,d.hasGas=0,0,0,false
@@ -926,6 +933,7 @@ local function tick(dt)
     end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
       car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.hadRescue==true))..' clean='..tostring(ok))
+    credited=timed
     if timed then
       last=car.previousLapTimeMs
       best=best==0 and last or math.min(last,best)
@@ -1017,6 +1025,11 @@ local function tick(dt)
     end
     lapRisk={}
     D.plan(track,pace)
+  end
+  if sectors and not pcall(Sectors.update,sectors,car,beam,crossed,credited,
+      (d.firstLine or d.lastCross) and not d.pit and not d.finishing and not d.discontinuity) then
+    sectors=nil
+    ac.log('AIDriver splits unavailable')
   end
   d.maxGas=math.max(d.maxGas or 0,d.gas)
   d.maxBrake=math.max(d.maxBrake or 0,d.brake)
@@ -1272,7 +1285,7 @@ local function responsive()
   end
   local ref=M.baseline(memory)
   local line=track and track.line
-  local vm={active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
+  local vm={splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
     slot=slot,goal=active and d.goal or goal,goalText=goalText,invalid=goalError,freeze=freeze,frozen=frozen,
     after=hand.finishLap,attempts=d and d.attempts or 0,valid=training and d and valid-d.validStart or valid,
     learning=learning,finishing=d and d.finishing,reset=d and d.resetWait,stopAfter=d and d.stopAfter,
@@ -1331,4 +1344,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.5')
+log('Ready 0.6.6')

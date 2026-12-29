@@ -30,6 +30,12 @@ function L.note(t,msg)
         msg:match('count=(%d+)') or '?',a.at,a.peak,a.top-a.start,a.last-a.top,a.overlap))
     end
     t.press,t.strongest=nil,nil
+    local w=t.worst
+    if w then
+      add(t,'events',24,('exit lap=%s at=%.5f end=%.5f reversals=%d steeringTV=%.3f gasTV=%.3f merge=%d plan=%d limited=%d samples=%d'):format(
+        msg:match('count=(%d+)') or '?',w.start,w.at,w.flips,w.turn,w.pedal,w.merge,w.plan,w.limited,w.n))
+    end
+    t.worst,t.exit=nil,nil
   elseif msg:match('^lift ') or msg:match('^line ') or msg:match('^verdict ') or msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
     or msg:match('^effect ') or msg:match('^response ') or msg:match('^explore ') or msg:match('^score ') or msg:match('^guard ') or msg:match('^repeat ')
     or msg:match('^pause ') or msg:match('^health ') or msg:match('^discovery ')
@@ -66,9 +72,10 @@ local function control(t,d,c)
     d.rawGas or 0,d.gas,c.actualGas or -1,cause,d.gasTest or d.pedal063 or '-')..(' %.3f %.3f %.2f %.2f'):format(
       d.refGas063 or 0,d.refBrake063 or 0,d.entryDecel or 0,d.responseError or 0)
     ..(' %s %.2f %.2f %.3f %.3f %.3f %s %s'):format(
-      d.merging and 'merge' or d.parallel and 'parallel' or 'follow',d.preview or 0,d.envelope or 0,
+      d.replanned and 'replan' or d.merging and 'merge' or d.parallel and 'parallel' or 'follow',d.preview or 0,d.envelope or 0,
       d.constraintGain or 1,d.constraintTrial or 1,d.lineOffset or 0,d.pedalBlock or '-',
       not d.practice and 'off' or d.readOnly and 'accepted' or 'open')
+    ..(' %.3f %.3f %.4f %.3f %.3f'):format(d.error or 0,d.aimOffset or 0,d.beta or 0,d.utilization or 0,c.spin or 0)
   if #t.block>=33 then saveBlock(t) end
 end
 function L.flush(t,reason)
@@ -104,10 +111,37 @@ function L.pressure(t,d,c)
     t.press=nil
   end
 end
+-- Retain a per-lap summary when a long session rolls the raw ring buffer.
+-- A steering reversal is not proof of oversteer. Log it, never train on it.
+local function corrections(t,d,c)
+  local gas=c.actualGas
+  if not gas or not d.steer or c.v<12 or d.pit or d.recovery or d.finishing
+      or c.override or (c.actualBrake or 0)>.03 then t.exit=nil return end
+  local w=t.exit
+  if w and (d.time-w.last>.18 or d.time<w.last or d.time-w.since>=2) then w=nil t.exit=nil end
+  if not w then
+    if gas<.25 then return end
+    w={start=c.s,since=d.time,last=d.time,steer=d.steer,gas=gas,flips=0,turn=0,
+      pedal=0,merge=0,plan=0,limited=0,n=0}
+    t.exit=w
+  end
+  local sign=math.abs(d.steer)>.009 and (d.steer>0 and 1 or -1) or nil
+  if sign and w.sign and sign~=w.sign then w.flips=w.flips+1 end
+  w.sign=sign or w.sign
+  w.turn=w.turn+math.abs(d.steer-w.steer)
+  w.pedal=w.pedal+math.abs(gas-w.gas)
+  w.merge=w.merge+(d.merging and 1 or 0)
+  w.plan=w.plan+(d.replanned and 1 or 0)
+  w.limited=w.limited+(d.filter=='combined' and 1 or 0)
+  w.steer,w.gas,w.at,w.last,w.n=d.steer,gas,c.s,d.time,w.n+1
+  if w.flips>0 and (not t.worst or w.flips>t.worst.flips or
+      (w.flips==t.worst.flips and w.turn>t.worst.turn)) then t.worst=w end
+end
 function L.sample(t,d,c,clutch)
   if t.at and d.time-t.at<.05 and not t.trigger then return end
   t.at=d.time
   L.pressure(t,d,c)
+  corrections(t,d,c)
   control(t,d,c)
   local row=('Q %.3f %.5f %.2f %d %.0f %.2f %.3f %.3f %.3f %.2f %.2f %.2f %s'):format(
     d.time,c.s,c.v,c.gear,c.rpm or 0,clutch or 1,d.gas,d.brake,d.steer,

@@ -5,10 +5,62 @@ local Line=require('./line_search')
 local min,max,abs=math.min,math.max,math.abs
 local function clamp(x,l,h) return min(h,max(l,x)) end
 
+-- Receding cubic in lateral offset. Start at the actual car pose and
+-- arrive parallel at a free terminal offset. Each corridor sample gives
+-- an interval for that single unknown, so there is no iterative solver.
+local function replan(d,c,i,look,drift,span)
+  -- Keep the out-lap calibration approach unchanged. An unscored
+  -- departure here would alter the initial response model of the run.
+  if not (d.firstLine or d.lastCross) or d.t.policy~='self' or c.v<8 or c.out~=0 or c.pit or c.unstable or c.override
+      or d.gap or d.recovery or d.finishing or d.stopAfter or d.discontinuity
+      or abs(d.beta or 0)>.055 or abs(drift)>.22*c.v then return end
+  local p,n=d.t.p,d.t.n
+  local e=d.error
+  if e<p[i].freeLo or e>p[i].freeHi then return end
+  local reach=max(look*1.8,c.v*1.25)
+  local tangent=drift/c.v
+  local function terms(s)
+    local u=min(1,s/reach)
+    local w=u*u*(3-2*u)
+    return (1-w)*e+tangent*s*(1-u)^2,w
+  end
+  local lo,hi=-math.huge,math.huge
+  local j,s=i,0
+  local a,b=p[i],p[(i+1)%n]
+  local u=clamp(((c.x-a.x)*(b.x-a.x)+(c.z-a.z)*(b.z-a.z))/(a.ds*a.ds),0,1)
+  s=-u*a.ds
+  repeat
+    s=s+p[j].ds
+    j=(j+1)%n
+    if j==i or not p[j].freeLo then return end
+    local origin,w=terms(s)
+    if w>.00001 then
+      lo=max(lo,(p[j].freeLo-origin)/w)
+      hi=min(hi,(p[j].freeHi-origin)/w)
+    elseif origin<p[j].freeLo or origin>p[j].freeHi then return end
+    if lo>hi then return end
+  until s>=reach+look*.5
+  local origin,w=terms(look)
+  lo=max(lo,(e-span-origin)/w)
+  hi=min(hi,(e+span-origin)/w)
+  if lo>hi then return end
+  -- Integrated squared lateral acceleration favours carrying the existing
+  -- course. Blend with the next learned exit, excluding unconfirmed trials.
+  local m=d.trials and d.trials.practice
+  local ref=0
+  if m and m.paths and not d.dirty and (not d.mixed or d.verifiedClock) and not d.trials.disabled
+      and (d.trials.ready or d.trials.restore) and not d.trials.paused and not d.changed then
+    ref=Line.shape({paths=m.paths,width=m.width},(c.s*d.t.length+reach)%d.t.length)
+  end
+  local carry=e+.5*reach*tangent
+  local goal=clamp(.55*carry+.45*ref,lo,hi)
+  return origin+w*goal
+end
+
 function C.aim(d,c,i,last,look,tx,tz)
   local p,n=d.t.p,d.t.n
   local e=d.error
-  d.lineOffset,d.routeModel,d.parallel=0,nil,nil
+  d.lineOffset,d.routeModel,d.parallel,d.replanned=0,nil,nil,nil
   d.pathError,d.aimOffset,d.diverging=e,0,0
   if not p[i].freeLo then return tx,tz end
   local a,b=p[i],p[(i+1)%n]
@@ -81,7 +133,9 @@ function C.aim(d,c,i,last,look,tx,tz)
   local time=look/max(4,c.v)
   local budget=max(.6,((d.t.vehicle.lateral or 6.2)*c.grip-abs(c.lat or 0))*.55)
   local span=min(look*.38,.5*budget*time*time)
-  local offset=clamp(e+clamp(-e,-span,span),lo,hi)
+  local offset=replan(d,c,i,look,drift,span)
+  if offset then d.replanned=true
+  else offset=clamp(e+clamp(-e,-span,span),lo,hi) end
   a,b=p[last],p[(last+1)%n]
   d.merging=true
   d.aimOffset=offset

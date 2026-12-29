@@ -157,6 +157,38 @@ local function input(v,out,x,y,w,h,f)
   ui.popFont()
 end
 
+local colors={purple=ink(210,154,255),green=ink(91,233,151),yellow=ink(255,208,93)}
+local function diff(ms)
+  if not ms then return '—' end
+  if math.abs(ms)<.5 then ms=0 end
+  return ('%+.3f'):format(ms/1000)
+end
+local function splits(a,x,y,w,f)
+  local h=f*1.5
+  local title=a.invalid and '本圈无效' or a.live and '实时差 · 对最快圈' or '上圈差 · 对最快圈'
+  local delta=not a.invalid and a.delta
+  label(x,y,w,h,title,diff(delta),f-1,delta and (delta<0 and colors.green or colors.yellow) or dim)
+  y=y+h
+  local cols=min(#a.rows,max(1,min(3,floor(w/92))))
+  for i,v in ipairs(a.rows) do
+    local j=(i-1)%cols
+    local n=min(cols,#a.rows-i+1+j)
+    local cw=(w-6*(n-1))/n
+    local left=x+j*(cw+6)
+    local color=colors[v.shade] or dim
+    local ms=v.ms
+    local clock=ms and ('%d:%02d.%03d'):format(floor(ms/60000),floor(ms/1000)%60,ms%1000) or '—'
+    box(left,y,cw,2*h,card,5)
+    box(left+4,y,cw-8,3,color,1)
+    text(left+6,y+2,cw*.35,h,'S'..i,f-2,v.current and mint or dim,-1,bold)
+    text(left+cw*.33,y+2,cw*.67-6,h,diff(v.delta),f-1,color,1,number)
+    text(left+5,y+h,cw-10,h,clock,f,color,0,number)
+    if v.current then box(left+cw*.3,y+2*h-3,cw*.4,3,mint,1) end
+    if j==n-1 then y=y+h*2+5 end
+  end
+  return y
+end
+
 local function drawer(v,out,p,x,y,w,avail,wide)
   local f=p.f
   local r=floor(f*2.18)
@@ -230,6 +262,15 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     thin(x,y,w)
     y=y+gap
+    if v.splits then
+      section('游戏赛段','下划线 · 当前段')
+      y=splits(v.splits,x,y,w,f)
+      row('紫色','本次驾驶最快段')
+      row('绿色 / 黄色','快于 / 未快于参考段')
+      row('参考段','最快完整圈的同一段')
+      row('未完成段','保留上圈成绩')
+      row('差值单位','秒 · 负值领先')
+    end
     section('详细数据',policyNames[v.policy])
     text(x,y,w,r,v.status,f-1,v.active and mint or alert)
     y=y+r
@@ -302,13 +343,14 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     label(x,y,w,r,'有效圈  '..tostring(v.valid),v.learning,f-1,v.frozen and alert or mint)
     y=y+r+2
-    local compact=not wide and avail<14.4*f
+    local compact=not wide and avail<(v.splits and 20 or 14.4)*f
     if compact then
       readouts(v,x,y,w,r,f)
       y=y+r+gap
     end
     timing(v,x,y,w,3.65*f,f)
     y=y+3.65*f+gap
+    if v.splits then y=splits(v.splits,x,y,w,f) end
     if not wide and not compact then
       pedals(v,x,y,w,1.85*f,f) y=y+5.55*f+gap
     end

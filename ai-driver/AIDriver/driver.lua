@@ -336,7 +336,7 @@ function D.step(d,c,dt)
     return d
   end
   local look=clamp(4.8+c.v*.40,6,20)
-  if t.policy=='self' and not c.pit and not d.recovery and c.out==0 and not d.merging then
+  if t.policy=='self' and not c.pit and not d.recovery and c.out==0 and (not d.merging or d.replanned) then
     look=Approach.guide(d,c,i,dt,look)
   else d.hx,d.longView,d.look,d.yawTrim=nil,nil,nil,nil end
   local tx,tz,_,_,last=ahead(t,i,u,look)

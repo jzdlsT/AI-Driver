@@ -7,7 +7,7 @@ function rgbm(r,g,b,a) return ('%02x%02x%02x'):format(math.floor(r*255+.5),math.
 local function openFrame(x,y,action,file,newText)
   width,height,w,h,cur,origin=x,y,x,y,vec2(0,0),vec2(0,0)
   click,font,hits,labels,typed=action,nil,{},{},newText
-  if file then
+  if file and not (arg and arg[1]=='check') then
     dump=assert(io.open('../build/ai/ui-'..file..'.tsv','w'))
     dump:write(x,'\t',y,'\n')
   end
@@ -94,8 +94,13 @@ assert(frame(362,516,0,'main','freeze').freeze==true)
 assert(frame(362,516,0,'main','start').act=='toggle')
 v.active,v.inPit,v.status,v.samples,v.mae,v.localStore=true,false,'AI 驾驶中',824,.52,true
 v.speed,v.gear,v.gas,v.steer,v.last,v.best='148',3,.84,-.18,'2:08.456','2:07.093'
+v.splits={live=true,delta=-63,rows={
+  {ms=53456,delta=-120,shade='purple',done=true},{ms=65115,delta=58,shade='yellow',current=true}}}
 grid()
 frame(362,516,0,'main',nil,'run')
+assert(labels.S1 and labels.S2 and labels['-0.063'] and labels['+0.058'])
+v.splits.rows[3]={ms=32085,delta=-108,shade='green'}
+grid()
 frame(730,382,0,'main',nil,'wide')
 frame(304,345,0,'main',nil,'mini')
 frame(455,626,2,'main',nil,'large')
@@ -104,7 +109,7 @@ assert(frame(362,516,0,'more','stop').act=='finish')
 assert(frame(730,382,0,'main','finish').act=='toggle')
 v.finishing=true
 assert(frame(276,238,8,'more','manual').act=='manual' and not hits['##ad_finish'])
-print('240 size, state and zoom combinations passed')
+print('360 size, state and zoom combinations passed')
 
 -- Exercise the real UI adapter, authority transitions and persisted settings.
 local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,isWindowForeground=true,

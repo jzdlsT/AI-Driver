@@ -17,14 +17,19 @@ end
 function P.restore(t,d,c,dt,alignment,span)
   if not t or not t.restoreAge then return end
   if t.disabled or t.cooldown or t.ready or d.recovery or d.finishing or d.stopAfter
-    or d.changed or d.dirty or d.discontinuity or d.pit or d.merging or d.shiftFault
+    or d.changed or d.dirty or d.discontinuity or d.pit or d.shiftFault
     or c.out~=0 or c.override or c.pit or c.unstable or c.v<5 or (c.forward or 0)<0
     or span>.85 or dt<=0 or (d.gap and not d.gap.verified)
     or (d.mixed and not d.verifiedClock) then
     t.restoreAge,t.restore=nil,nil
     return
   end
-  if t.paused or d.gap or span>.12 or alignment<.94 or abs(d.error)>1.5
+  -- A temporary line deviation need not erase the entire recovery
+  -- latch. Only an on-road, feasible and settled path may carry a prior.
+  local localPath=d.merging and d.replanned and (d.diverging or 0)<.65
+    and abs(d.pathError or d.error)<1.5 and (d.slip or 0)<1.03
+  if t.paused or d.gap or span>.12 or alignment<.94
+    or ((d.merging or abs(d.error)>1.5) and not localPath)
     or d.locked or abs(d.beta or 0)>.04 or (d.slip or 0)>1.1 then
     t.restoreAge,t.restore=0,nil
     return
