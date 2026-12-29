@@ -9,7 +9,19 @@ function Trials.enablePractice(t)
   enable(t)
   active=t
 end
-learningFixture={rejected=mode=='jump' and 1 or 0,setup=function(ac,sim)
+-- The clock glitch changes neither AC's ruling nor the path travelled.
+-- Check the scoring decision separately from the seven legal laps.
+local cross=Trials.cross
+local checked=false
+function Trials.cross(t,model,valid,remaining,timed,...)
+  if t0 and not checked then
+    assert(not t.ready)
+    if mode=='jump' then assert(not valid and not timed) else assert(timed) end
+    checked=true
+  end
+  return cross(t,model,valid,remaining,timed,...)
+end
+learningFixture={rejected=0,setup=function(ac,sim)
   local sink=ac.log
   ac.log=function(msg)
     if msg:find('practice restored=accepted') then restore=true end
@@ -41,7 +53,7 @@ end,tick=function(car,sim,t)
 end}
 arg={'compare','wide','high','self','summary','8'}
 dofile('test_loop_050.lua')
-assert(t0)
+assert(t0 and checked)
 if mode=='jump' then assert(not restore)
 else assert(restore and confirmed=='restored') end
 print('PASS 063 clock',mode)

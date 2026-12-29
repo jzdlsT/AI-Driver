@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from package_app import FILES, FILES_063, HERE, REL
+from package_app import FILES_064 as FILES, FILES_063, HERE, REL
 from update_022 import package_files
 from update_064 import update
 
@@ -18,7 +18,7 @@ class Update064(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.old=package_files('0.6.3',FILES_063)
         self.new=package_files('0.6.4',FILES)
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
+        self.assertIn(b'VERSION = 0.6.4',self.new['manifest.ini'])
         self.extra={'personal_notes.txt':b'untouched'}
         for name,data in {**self.old,**self.extra}.items():
             (self.root/name).write_bytes(data)

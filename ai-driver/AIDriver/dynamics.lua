@@ -7,6 +7,7 @@ local Axle=require('./axle_response')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
 local Practice=require('./practice')
+local Lift=require('./lift_test')
 local Line=require('./line_search')
 local Approach=require('./approach')
 local Local=require('./local_policy')
@@ -377,6 +378,7 @@ function M.step(d,c,dt,i,u)
   d.refGas063,d.refBrake063=g,b
   d.constraintGain,d.constraintTrial=q.activeGain or 1,q.activeTrial or 1
   g,b=Search.apply(not d.readOnly and d.practice,d,c,g,b,reserve,brake)
+  g,b=Lift.apply(not d.readOnly and d.practice,d,c,g,b,reserve)
   d.rawGas,d.rawBrake,d.horizonTurn=g,b,ahead.turn
   -- Check opportunity on the unmodified proposal. This shadow request
   -- cannot mutate a live experiment, actuators, or any driver state.

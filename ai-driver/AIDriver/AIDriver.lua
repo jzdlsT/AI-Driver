@@ -578,7 +578,7 @@ local function trialFrame(tests,d,c)
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
     driveLayout=t.vehicle.drive,carryRoom=d.carryRoom,
     drive=d.thrust,stop=d.stopping,drag=d.overrun,gasRoom=d.gasRoom,pedalTrial=d.pedalTrial,
-    rawGas=d.rawGas,baseGas=d.baseGas,exitRoom=d.exitRoom,gasTest=d.gasTest,
+    rawGas=d.rawGas,liftRoom=d.liftRoom,liftActive=d.pedal063=='lift',baseGas=d.baseGas,exitRoom=d.exitRoom,gasTest=d.gasTest,
     ffb=type(car.ffbFinal)=='number' and car.ffbFinal or nil,
     interrupted=d.shift~=nil or c.disconnected or c.assisted or c.out>0 or c.override
       or d.merging or d.resumeTime~=nil or (input.clutch or 1)<.95,
@@ -735,7 +735,10 @@ local function tick(dt)
     -- A false camera predicate is normal cockpit operation, not a pause.
     local eligible=not d.pit and not d.dirty and not d.recovery
     experiment(d,Trials.gate,stop,dt,eligible and c.v>=5)
-    if backward or car.isLapValid==false then t.restoreAge,t.restore=nil,nil end
+    if backward or car.isLapValid==false and car.lapCount==d.lap then
+      t.restoreAge,t.restore=nil,nil
+      if backward then t.closed=nil end
+    end
     if not eligible then t.short.pending,t.feedback,t.recent,t.outlap=nil,nil,nil,nil end
     if not t.paused and t.ready and eligible then experiment(d,Trials.prepare,d,c) end
   end
@@ -760,6 +763,7 @@ local function tick(dt)
       (car.isLapValid==false and car.lapCount==d.lap) and 'invalid-lap'
     if failed then d.probe=nil experiment(d,Trials.abort,failed) end
   end
+  local clockSpan=d.gap and d.gap.verified and d.gap.seconds
   if d.gap then
     if d.trials then d.trials.short.pending=nil end
     event(('reacquired dt=%.3f metres=%.1f verified=%s'):format(d.gap.seconds,d.gap.metres,tostring(d.gap.verified)))
@@ -895,11 +899,12 @@ local function tick(dt)
   end
   if car.gas>.05 then d.hasGas=true end
   assert(not Controls.lost(d,c,input,dt),'Control input not accepted')
-  if LapClock.start(d,c,car.lapCount,dt,track.length) then
+  if LapClock.start(d,c,car.lapCount,dt,track.length,clockSpan) then
+    if d.verifiedClock and not d.changed then d.mixed,d.verifiedClock=false,nil end
     log(('TIMING_START count=%d m=%.1f t=%.3f'):format(d.lap,d.firstLine,d.time))
     d.peakError,d.peakSlip,d.peakLat,d.hasGas=0,0,0,false
-    if d.trials and not d.trials.ready and not d.trials.paused then
-      experiment(d,Trials.cross,track.dash.model,false,d.goal>0 and d.goal or nil)
+    if d.trials and not d.trials.ready and (not d.trials.paused or d.trials.pauseReason=='clock-gap') then
+      experiment(d,Trials.cross,track.dash.model,false,d.goal>0 and d.goal or nil,false,true)
     end
   end
   if car.lapCount~=d.lap then
@@ -917,7 +922,7 @@ local function tick(dt)
     local timed,ok=LapClock.verdict(complete,car.isLastLapValid,car.previousLapTimeMs,d.hasGas,d.dirty)
     if d.trials then
       experiment(d,Trials.cross,track.dash.model,ok and not d.mixed and not d.shiftFault,
-        d.goal>0 and d.goal-d.attempts or nil,timed and not d.changed and not d.shiftFault)
+        d.goal>0 and d.goal-d.attempts or nil,timed and not d.changed and not d.shiftFault and (not d.mixed or d.verifiedClock) and not d.discontinuity)
     end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
       car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.hadRescue==true))..' clean='..tostring(ok))
@@ -1326,4 +1331,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.4')
+log('Ready 0.6.5')

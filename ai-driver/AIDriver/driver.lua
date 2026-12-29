@@ -76,7 +76,9 @@ local function project(d,c,span)
     local travelled=span*(c.v+(d.lastV or c.v))*.5
     local plausible=span<=.85 and delta>=0 and abs(delta-travelled)<max(4,travelled*.35)
     if abs(delta)<12 or plausible then d.progress=d.progress+delta end
-    if abs(delta)>=12 or span>.22 then
+    -- Match the experiment clock on verified small advances across a
+    -- timing beam, even below the usual twelve-metre search threshold.
+    if abs(delta)>=12 or span>.22 or (span>.20 and plausible) then
       local from,to=t.p[idx],t.p[(idx+1)%t.n]
       local heading=((to.x-from.x)*c.fx+(to.z-from.z)*c.fz)/from.ds
       local aligned=best<2.25 and c.out==0 and heading>.94 and not c.unstable

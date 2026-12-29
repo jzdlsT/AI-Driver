@@ -67,12 +67,16 @@ local function comparable(a,b)
   return abs(a.v-b.v)<1.4 and abs(a.entry-b.entry)<.55 and abs(a.angle-b.angle)<.055
 end
 
-function L.cross(m,remaining)
-  m.round=(m.round or 0)+1
+function L.cross(m,remaining,partial)
+  if not partial then m.round=(m.round or 0)+1 end
   local z=m.route
   if z then
     local r=measure(m,z)
     if not r then
+      if partial and (not remaining or remaining>=4-z.phase) then
+        m.log(('line retry=%d phase=%d'):format(z.i,z.phase))
+        return
+      end
       m.log('line discarded=incomplete')
       m.route=nil
       return
@@ -97,7 +101,7 @@ function L.cross(m,remaining)
     m.route=nil
     return
   end
-  if (remaining and remaining<3) or m.round<7 or m.n<12 or m.quiet>=2 then return end
+  if partial or (remaining and remaining<3) or m.round<7 or m.n<12 then return end
   m.steps=m.steps or {}
   local best=0
   local paths=m.paths or {}
@@ -115,14 +119,20 @@ function L.cross(m,remaining)
       local clear=score>best and measure(m,trial)
       if clear then
         local l,h=a.lo,a.hi
+        local fresh=0
         for j=trial.first-1,last+1 do
-          if m.cells[j].fresh or m.cells[j].hold or m.cells[j].watch or (j~=i and paths[j]) then clear=false end
+          if m.cells[j].fresh then fresh=fresh+1 end
+          if m.cells[j].hold or m.cells[j].watch or (j~=i and paths[j])
+            or m.lift and j>=m.lift.i-1 and j<=m.lift.i+3 then clear=false end
           if abs(j-i)<=1 then l,h=min(l,m.rows[j].lo),min(h,m.rows[j].hi) end
         end
         local step=m.steps[i] or (h>l and .55 or -.55)
         local old=paths[i] or 0
         if step+old>h or step+old< -l then step=-step end
-        if clear and abs(step)>.08 and step+old<=h and step+old>= -l then
+        -- Freeze the baseline before the first pass. Prefer settled
+        -- neighbours without requiring simultaneous stagnation.
+        score=score/(1+2*fresh)
+        if clear and score>best and abs(step)>.08 and step+old<=h and step+old>= -l then
           trial.step=step
           m.route,best=trial,score
         end
@@ -137,6 +147,7 @@ function L.cross(m,remaining)
       c.value,c.pending,c.ref,c.used,c.probe,c.wait=c.base,nil,nil,nil,nil,nil
     end
     m.log(('line reference=%d from=%d through=%d step=%.3f'):format(z.i,z.first,z.last,z.step))
+  else m.log('line deferred=no-continuous-free-window')
   end
 end
 return L

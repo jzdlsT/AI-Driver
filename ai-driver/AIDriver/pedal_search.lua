@@ -1,6 +1,7 @@
 -- Local driver experiments during load discovery. No game dependencies.
 -- One input per site, bounded to the reference cell, scored over its exit.
 local S={}
+local Lift=require('./lift_test')
 local min,max,abs=math.min,math.max,math.abs
 local function unit(x) return max(0,min(1,x)) end
 
@@ -97,6 +98,7 @@ function S.apply(m,d,c,g,b,spare,brake)
   return ng,nb
 end
 function S.executed(d,gas,brake)
+  Lift.executed(d,gas,brake)
   local p=d.pending063
   if p and ((p.probe.kind=='hold' and gas>p.gas+.001 and brake==0)
     or (p.probe.kind=='press' and brake>p.brake+.001 and gas==0)) then p.probe.used=true end

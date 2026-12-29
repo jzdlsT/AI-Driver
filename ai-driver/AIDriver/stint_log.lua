@@ -24,7 +24,13 @@ end
 function L.note(t,msg)
   if msg:match('^CROSS ') then
     add(t,'laps',16,msg:match('^(.-) samples=') or msg:sub(1,170))
-  elseif msg:match('^line ') or msg:match('^verdict ') or msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
+    local a=t.strongest
+    if a then
+      add(t,'events',24,('pressure lap=%s at=%.5f peak=%.3f rise=%.3f release=%.3f overlap=%.3f'):format(
+        msg:match('count=(%d+)') or '?',a.at,a.peak,a.top-a.start,a.last-a.top,a.overlap))
+    end
+    t.press,t.strongest=nil,nil
+  elseif msg:match('^lift ') or msg:match('^line ') or msg:match('^verdict ') or msg:match('^practice ') or msg:match('^release ') or msg:match('^axle ') or msg:match('^replica ') or msg:match('^update ')
     or msg:match('^effect ') or msg:match('^response ') or msg:match('^explore ') or msg:match('^score ') or msg:match('^guard ') or msg:match('^repeat ')
     or msg:match('^pause ') or msg:match('^health ') or msg:match('^discovery ')
     or msg:match('^interrupt ') or msg:match('^cancel ') or msg:match('^shift timeout')
@@ -75,9 +81,33 @@ function L.flush(t,reason)
   end
   if reason then db.last=reason end
 end
+-- Archive the strongest observed application per lap. Steering overlap
+-- is a proxy only; it cannot establish the driver's intended technique.
+function L.pressure(t,d,c)
+  local b=c.actualBrake
+  if not b or not d.lap or d.finishing or d.pit or d.recovery or d.gap
+      or c.override or d.discontinuity then t.press=nil return end
+  local a=t.press
+  if a and (d.time<=a.last or d.time-a.last>.18) then a=nil t.press=nil end
+  if not a and b>.05 then
+    a={start=d.time,at=c.s,last=d.time,peak=b,top=d.time,overlap=0}
+    t.press=a
+  end
+  if not a then return end
+  if b>a.peak then a.top,a.peak,a.overlap=d.time,b,0
+  elseif b>.01 and b<a.peak and math.abs(d.steer)>.035 then
+    a.overlap=a.overlap+d.time-a.last
+  end
+  a.last=d.time
+  if b<.01 then
+    if not t.strongest or a.peak>t.strongest.peak then t.strongest=a end
+    t.press=nil
+  end
+end
 function L.sample(t,d,c,clutch)
   if t.at and d.time-t.at<.05 and not t.trigger then return end
   t.at=d.time
+  L.pressure(t,d,c)
   control(t,d,c)
   local row=('Q %.3f %.5f %.2f %d %.0f %.2f %.3f %.3f %.3f %.2f %.2f %.2f %s'):format(
     d.time,c.s,c.v,c.gear,c.rpm or 0,clutch or 1,d.gas,d.brake,d.steer,

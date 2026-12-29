@@ -1,16 +1,21 @@
 -- Hotlap starts timing at a forward crossing without incrementing lapCount.
 -- Practice, restarts and ordinary lap increments retain AC's counter gate.
 local L={}
-function L.start(d,c,count,dt,length)
+function L.start(d,c,count,dt,length,clockSpan)
   if not d.awaitStart then return false end
-  if count~=d.lap or d.lastCross or d.dirty or d.recovery or d.pit or d.mixed
+  -- Position continuity is checked by the driver, independently of
+  -- experiment eligibility. A validated gap can straddle the start beam.
+  local verified=d.verifiedClock and not d.changed and not d.shiftFault
+  if count~=d.lap or d.lastCross or d.dirty or d.recovery or d.pit or (d.mixed and not verified)
       or d.finishing or d.gap or c.override or c.pit or d.discontinuity then
     d.awaitStart=nil
     return false
   end
   local prev=d.startSpline
   d.startSpline=c.s
-  if not prev or prev<.95 or c.s>.05 or dt<=0 or dt>.2 then return false end
+  if not prev or prev<.95 or c.s>.05 or dt<=0 then return false end
+  if verified then dt=math.max(dt,clockSpan or 0) end
+  if dt>(verified and .85 or .20) then return false end
   local step=(1-prev+c.s)*length
   if c.v<=0 or (c.forward or 0)<=0 or step<=0 or step>c.v*dt*1.6+2 then return false end
   d.awaitStart=nil

@@ -48,7 +48,24 @@ else
     assert(not find('health warning'))
     assert(find('health reason=finish frames=[1-9]%d* usable=[1-9]%d* selected=[1-9]'))
     if not disrupted then
-      assert(find('AD50 effect .*reason=observed requested=true') and find('AD50 score .*decision=retest'))
+      assert(find('AD50 effect .*reason=observed requested=true'))
+      -- Do not require a losing experiment to produce a win. Verify
+      -- every resolved result against its measured gain and noise band.
+      local evaluated=0
+      for _,s in ipairs(log) do
+        local gain,decision,band=s:match('AD50 score .*gain=([%d.-]+) decision=(%w+) .*band=([%d.]+)')
+        if gain then
+          gain,band=tonumber(gain),tonumber(band)
+          if math.abs(math.abs(gain)-band)>.00011 then
+            local expected=gain>band and 'retest' or gain< -band and 'slower' or 'unresolved'
+            assert(decision==expected,s)
+            evaluated=evaluated+1
+          end
+        end
+      end
+      assert(evaluated>0)
+      -- Keep an explicit positive control for the retest branch.
+      dofile('test_interval.lua')
       assert(not find('pause begin'))
     else
       local why=scenario=='switch' and 'camera' or 'clock%-gap'

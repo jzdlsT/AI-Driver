@@ -220,7 +220,7 @@ end
 function T.gate(t,reason,dt,moving)
   if t.disabled then return end
   reason=reason or nil
-  if reason and reason~='clock-gap' then t.restoreAge,t.restore=nil,nil end
+  if reason and reason~='clock-gap' then t.restoreAge,t.restore,t.closed=nil,nil,nil end
   local terminal=reason=='finish' or reason=='takeover' or reason=='profile'
   if terminal then T.abort(t,reason) return end
   if t.pauseReason~=reason then
@@ -300,11 +300,13 @@ end
 
 -- Official validity is known only after crossing. No result is applied until
 -- the covering lap (including a wrapped tail) has been accepted.
-function T.cross(t,model,valid,remaining,timed)
+function T.cross(t,model,valid,remaining,timed,beam)
   local closed=t.closed
   t.closed=nil
   if t.disabled then return end
-  if t.paused then
+  -- A verified crossing during a clock pause closes the previous
+  -- transaction. T.gate keeps the actuators out of trial mode until resume.
+  if t.paused and not (t.pauseReason=='clock-gap' and (timed or beam) and not t.ready) then
     summary(t,'paused')
     if remaining==0 then T.abort(t,'finish') end
     return
@@ -334,11 +336,11 @@ function T.cross(t,model,valid,remaining,timed)
         log(t,'discovery outlap=%d frames=%d',#candidates,#t.outlap)
       end
     end
-    if timed and closed and not t.cooldown then Practice.resume(t.practice,closed) end
+    if timed and closed and not t.cooldown then Practice.resume(t.practice,closed,remaining) end
     t.outlap,t.started=nil,true
     t.ready,t.rows,t.prev=true,{},nil
     t.short.pending=nil
-    if t.practice and t.practice.searching then t.prefix=nil t.stage='采样' end
+    if t.practice and t.practice.searching then t.prefix=nil t.stage=timed and closed and '探索' or '采样' end
     if t.prefix and (not remaining or remaining>=3) then schedule(t,model) end
     return
   end

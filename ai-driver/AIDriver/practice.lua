@@ -1,6 +1,7 @@
--- Session-only exploration for solo practice. An experiment changes the
--- local combined-load hypothesis, never a pedal, lap pace or speed target.
+-- Session-only exploration for solo practice. Compare local load estimates,
+-- pedal changes and line changes without a lap-wide pace parameter.
 local P={}
+local Lift=require('./lift_test')
 local Line=require('./line_search')
 local Search=require('./pedal_search')
 local floor,abs,max,min=math.floor,math.abs,math.max,math.min
@@ -71,6 +72,7 @@ function P.sample(m,f)
   if not a.start and position<.25*m.width then a.start=f.time-position/f.speed end
   if position>.75*m.width then a.finish=f.time+(m.width-position)/f.speed end
   Line.sample(a,f)
+  Lift.sample(a,f,m.lift and m.lift.i==i and position/m.width)
   Search.observe(a,f)
   if f.interrupted or not f.observedGas or not f.observedBrake then m.last=nil return end
   -- Strong, settled deceleration is evidence that a driver can correct
@@ -100,6 +102,7 @@ end
 function P.abort(m)
   if not m then return end
   Line.cancel(m)
+  Lift.cancel(m)
   m.rows,m.tail,m.last,m.decel,m.index={},nil,nil,nil,nil
   for _,c in pairs(m.cells) do
     c.probe=nil
@@ -119,6 +122,7 @@ function P.fail(m,s,approaches)
   end
   for j=-reach,1 do
     Line.cancel(m,(i+j)%m.n)
+    Lift.cancel(m,(i+j)%m.n)
     local c=m.cells[(i+j)%m.n]
     if c.value>1 and not c.hold then
       c.bad=min(c.bad or c.value,c.value)
@@ -151,6 +155,7 @@ local function window(rows,i,n,nextRows)
     r.seconds=r.seconds+a.finish-a.start
     for _,k in ipairs({'g','b','gas','brake'}) do r[k]=r[k]+a[k]/a.n/3 end
     if j==i then
+      r.entry,r.bins=a.first,a.bins
       r.need,r.steer=a.need/a.n,a.steer/a.n
       r.vIn,r.press,r.lifts,r.coasts=a.vIn,a.press or 0,a.lifts or 0,a.coasts or 0
       r.localGas,r.localBrake,r.actualGas,r.actualBrake=a.gas/a.n,a.brake/a.n,a.g/a.n,a.b/a.n
@@ -172,33 +177,58 @@ local function propose(c,r,support)
   return true
 end
 
--- Quarantine finished upstream observations only. A timing gap or
--- rescue never promotes a pending change. Wait for the official verdict.
+-- A gap stops all unverified actions immediately. Preserve both sides
+-- of an existing comparison, not just the lap with the intervention.
 function P.prefix(m,rescue)
   if not m or not m.searching or not m.index then return end
-  local endAt=m.index-(rescue and math.ceil(600/m.width) or 1)
-  if endAt<2 then return end
-  local rows={}
-  for i=0,endAt do
-    local a=m.rows[i]
-    if a and not a.badLine and not Line.locked(m,i) and not m.cells[i].hold then rows[i]=a end
+  local stop=m.index-(rescue and math.ceil(600/m.width) or 1)
+  local rows={trials={},rescue=rescue}
+  if not rescue then
+    rows.route,rows.lift=m.route,m.lift
+    m.route,m.lift=nil,nil
+  end
+  for i=0,m.n-1 do
+    local a,c=m.rows[i],m.cells[i]
+    if i<=stop and a and not a.badLine and not c.hold and not c.watch then
+      rows[i]=a
+    end
+    if c.pending or c.probe then
+      rows.trials[i]={base=c.base,value=c.value,ref=c.ref,used=c.used,tries=c.tries,
+        pending=c.pending,probe=c.probe,wait=c.wait}
+    end
   end
   return rows
 end
 
-function P.resume(m,rows)
-  if not rows then return end
-  local count=0
-  for i=0,m.n-3 do
-    local r=window(rows,i,m.n,nil)
+function P.resume(m,rows,remaining)
+  if not rows or not m.searching then return end
+  local scored,retry=0,0
+  m.rows=rows
+  m.route,m.lift=rows.route,rows.lift
+  for i,r in pairs(rows.trials) do
     local c=m.cells[i]
-    if r and not c.hold and not c.watch and not c.pending and not c.probe
-        and propose(c,r,m.support or .5) then count=count+1 end
+    local full=i<m.n-2 and window(rows,i,m.n,nil)
+    if not c.watch and not c.hold and r.base==c.base and not rows.rescue then
+      -- Incomplete trials retry from the ORIGINAL reference. No stale
+      -- actuator evidence can carry across the break or the lap seam.
+      if i<m.n-2 and (r.pending and r.ref or r.probe) then
+        c.value,c.ref,c.pending,c.tries=r.value,r.ref,r.pending,r.tries
+        c.used,c.probe=full and r.used or false,r.probe
+        if c.probe and not full then c.probe.used=nil end
+        if full then scored=scored+1 else retry=retry+1 end
+      end
+    elseif rows.rescue then
+      -- A rescued pass may suggest a clean reference upstream. Never
+      -- relabel an interrupted action as that reference.
+      rows[i]=nil
+    end
   end
-  m.log(('practice prefix proposals=%d promotions=0'):format(count))
+  rows.trials,rows.route,rows.lift=nil,nil,nil
+  m.log(('practice closed comparisons=%d retries=%d'):format(scored,retry))
+  P.cross(m,remaining,true)
 end
 
-function P.cross(m,remaining)
+function P.cross(m,remaining,partial)
   if m.decel and #m.decel>=6 then
     table.sort(m.decel)
     local high=m.decel[math.ceil(.85*#m.decel)]
@@ -215,7 +245,9 @@ function P.cross(m,remaining)
     if seam then
       if m.tail then r=window(m.tail,i,m.n,m.rows) end
     else r=window(m.rows,i,m.n,nil) end
-    if Line.locked(m,i) then
+    if partial and not r then
+      -- The missing window has no vote, including on strike cooldown.
+    elseif Line.locked(m,i) or Lift.locked(m,i) then
       -- Same load and pedal policy in all three passes.
     elseif c.watch then
       if r then
@@ -273,14 +305,16 @@ function P.cross(m,remaining)
     end
     if c.pending or c.probe then nextCount=nextCount+1 end
   end
-  Line.cross(m,remaining)
-  if m.route and m.route.phase==1 then
+  Line.cross(m,remaining,partial)
+  Lift.cross(m,remaining,partial,window)
+  if m.route or m.lift then
     nextCount=0
     for _,c in pairs(m.cells) do if c.pending or c.probe then nextCount=nextCount+1 end end
   end
   m.tail,m.rows=m.rows,{}
-  m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0
-  if not m.route and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
+  if partial then m.tail=nil end
+  if not partial then m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0 end
+  if not partial and not m.route and not m.lift and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
     P.abort(m)
     m.searching=false
     nextCount=0
