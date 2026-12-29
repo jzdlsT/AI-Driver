@@ -161,15 +161,23 @@ function G.observe(m,a,f)
   local z=m.route
   if not z then return end
   local y=trajectory(z.path,f.distance)
-  if abs(y)<.01 then return end
-  a.dot=(a.dot or 0)+y*(f.offset or 0)
-  a.cmdDot=(a.cmdDot or 0)+y*(f.lineOffset or 0)
-  a.norm=(a.norm or 0)+y*y
+  -- A reversing lobe can put the look-ahead target on the other side
+  -- of the car. Project the command onto its request, motion onto the
+  -- shape at the car. Legacy offline fixtures have no preview.
+  local request=f.lineRequest or y
+  if abs(request)>=.01 then
+    a.cmdDot=(a.cmdDot or 0)+request*(f.lineOffset or 0)
+    a.cmdNorm=(a.cmdNorm or 0)+request*request
+  end
+  if abs(y)>=.01 then
+    a.dot=(a.dot or 0)+y*(f.offset or 0)
+    a.norm=(a.norm or 0)+y*y
+  end
 end
 
 local function measure(m,z)
   local g=z.group
-  local r={time=0,turn=0,gas=0,dot=0,cmd=0,norm=0}
+  local r={time=0,turn=0,gas=0,dot=0,cmd=0,norm=0,request=0}
   for j=g.first,g.last do
     local rows=m.rows
     if g.wrap and j<m.n then rows=z.tail end
@@ -181,13 +189,15 @@ local function measure(m,z)
     r.time=a.finish-r.start
     r.turn,r.gas=r.turn+(a.turnTV or 0),r.gas+(a.gasTV or 0)
     r.dot,r.cmd,r.norm=r.dot+(a.dot or 0),r.cmd+(a.cmdDot or 0),r.norm+(a.norm or 0)
+    r.request=r.request+(a.cmdNorm or 0)
     if z.pedal and j%m.n==z.pedal.i then
       r.pedal=(z.pedal.kind=='hold' and a.g or a.b)/a.n
     end
     r.exit,r.at=a.vOut,a.last
   end
   if r.norm<.01 or r.time<=0 then return end
-  r.dot,r.cmd=r.dot/r.norm,r.cmd/r.norm
+  r.dot=r.dot/r.norm
+  r.cmd=r.request>=.01 and r.cmd/r.request or 0
   return r
 end
 local function match(a,b)
@@ -196,8 +206,11 @@ end
 local function evaluate(z,c)
   local a,b=z.a,z.b
   if not match(a,b) or not match(c,b) or abs(a.time-c.time)>.02*a.time then return 'unmatched' end
-  if b.dot-(a.dot+c.dot)*.5<.18 or b.cmd-(a.cmd+c.cmd)*.5<.12 then return 'unobserved' end
-  if z.pedal and (not b.used or b.pedal-(a.pedal+c.pedal)*.5<.004) then return 'unobserved' end
+  if b.cmd-(a.cmd+c.cmd)*.5<.12 then return 'unobserved',nil,nil,nil,'command' end
+  if b.dot-(a.dot+c.dot)*.5<.18 then return 'unobserved',nil,nil,nil,'motion' end
+  if z.pedal and (not b.used or b.pedal-(a.pedal+c.pedal)*.5<.004) then
+    return 'unobserved',nil,nil,nil,'pedal'
+  end
   local gain=(a.time+c.time)*.5-b.time
   local entry=max(0,b.v-(a.v+c.v)*.5)*a.time/max(5,a.v)
   local margin=max(.015,abs(a.time-c.time)*.5)
@@ -211,16 +224,23 @@ G.evaluate=evaluate
 -- cannot veto a path. An unobserved intervention casts no vote.
 local function score(m,z,r)
   local g=z.group
-  local result,gain,dv,noise=evaluate(z,r)
+  local result,gain,dv,noise,cause=evaluate(z,r)
+  z.misses=cause and (z.misses or 0)+1 or 0
   if gain then
     g.compared=true
     z.count=z.count+1
     z.gain=z.gain+gain
     if result=='win' then z.wins=z.wins+1 end
   end
-  m.log(('group id=%d shape=%d pair=%s result=%s n=%d wins=%d gain=%.4f exit=%.2f noise=%.4f turnTV=%.3f gasTV=%.3f turnDelta=%.3f gasDelta=%.3f'):format(
+  m.log(('group id=%d shape=%d pair=%s result=%s n=%d wins=%d gain=%.4f exit=%.2f noise=%.4f turnTV=%.3f gasTV=%.3f turnDelta=%.3f gasDelta=%.3f cmdRatio=%.3f motionRatio=%.3f cause=%s'):format(
     g.id,z.path.variant,z.pedal and z.pedal.kind or '-',result,z.count,z.wins,gain or 0,dv or 0,noise or 0,z.b.turn,z.b.gas,
-    z.b.turn-(z.a.turn+r.turn)*.5,z.b.gas-(z.a.gas+r.gas)*.5))
+    z.b.turn-(z.a.turn+r.turn)*.5,z.b.gas-(z.a.gas+r.gas)*.5,
+    z.b.cmd-(z.a.cmd+r.cmd)*.5,z.b.dot-(z.a.dot+r.dot)*.5,cause or '-'))
+  if z.misses>=2 and z.count==0 then
+    -- No evidence of a win or loss. Give the next shape a fresh A.
+    m.log(('group released=%d reason=unobserved shape=%d'):format(g.id,z.path.variant))
+    return true
+  end
   if z.count>=2 and z.wins==z.count then
     for j=g.first,g.last do m.paths[j%m.n]=z.path end
     if z.pedal then
@@ -380,7 +400,9 @@ function G.cross(m,remaining,partial)
       return
     end
     z.tries=z.tries+1
-    if not score(m,z,r) and (not remaining or remaining>=(z.group.wrap and 4 or 2)) then
+    local done=score(m,z,r)
+    local needed=(2-z.count)*(z.group.wrap and 4 or 2)
+    if not done and (not remaining or remaining>=needed) then
       z.a,z.phase,z.b=r,2,nil
       return
     end

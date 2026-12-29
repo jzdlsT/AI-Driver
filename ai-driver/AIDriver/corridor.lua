@@ -60,7 +60,7 @@ end
 function C.aim(d,c,i,last,look,tx,tz)
   local p,n=d.t.p,d.t.n
   local e=d.error
-  d.lineOffset,d.routeModel,d.parallel,d.replanned=0,nil,nil,nil
+  d.lineOffset,d.lineRequest,d.routeModel,d.parallel,d.replanned=0,0,nil,nil,nil
   d.pathError,d.aimOffset,d.diverging=e,0,0
   if not p[i].freeLo then return tx,tz end
   local a,b=p[i],p[(i+1)%n]
@@ -113,6 +113,9 @@ function C.aim(d,c,i,last,look,tx,tz)
         target=Line.shape(t.practice,(c.s*d.t.length+look)%d.t.length,false,c.s*d.t.length+look>=d.t.length)
       end
       local offset=clamp(target+(e-here)*retain,lo,hi)
+      -- Log the preview command in its own frame of reference, before
+      -- corridor clipping. The vehicle position is measured at the car.
+      d.lineRequest=target-here*retain
       d.lineOffset=offset-clamp(e*retain,lo,hi)
       a,b=p[last],p[(last+1)%n]
       d.aimOffset,d.pathError=offset,e-offset

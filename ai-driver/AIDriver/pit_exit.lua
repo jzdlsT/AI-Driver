@@ -72,6 +72,44 @@ function P.joinable(t,c,ref)
   end
   return false
 end
+-- Local coordinates are horizontal, y is positive up. Sample the road
+-- vertically, then cast between points above it. Never promote a floor
+-- collision to a miss: a crest can hide a wall. Reuse endpoints only
+-- within this scan, separately for each of the three vehicle lanes.
+function P.terrainRay(cast)
+  local last={}
+  local function ground(x,z,y,depth)
+    local hit,ny=cast(x,y,z,0,-1,0,depth)
+    if not hit or hit~=hit or hit<0 or hit>depth then return nil,'no-floor' end
+    if not ny or not (ny>=.92) then return nil,'slope' end
+    return y-hit
+  end
+  return function(x,z,dx,dz,len,_,lane)
+    local a=last[lane]
+    local y,reason
+    if a and math.abs(a.x-x)<.001 and math.abs(a.z-z)<.001 then
+      y=a.y
+    else
+      y,reason=ground(x,z,.8,2.4)
+      if not y then return nil,nil,reason end
+    end
+    local nx,nz=x+dx*len,z+dz*len
+    local rise=.2*len+.15
+    local h,why=ground(nx,nz,y+rise,2*rise)
+    if not h then return nil,nil,why end
+    local dy=h-y
+    if math.abs(dy)>.2*len+.04 then return nil,nil,'grade' end
+    if not a then a={} last[lane]=a end
+    a.x,a.z,a.y=nx,nz,h
+    local distance=sqrt(len*len+dy*dy)
+    local ratio=len/distance
+    local hit,ny=cast(x,y+.30,z,dx*ratio,dy/distance,dz*ratio,distance)
+    if not hit or hit~=hit or hit>distance or hit<0 and hit~=-1 then return nil,nil,'signal' end
+    if hit<0 then return -1 end
+    return hit*ratio,ny
+  end
+end
+
 -- Trace a short straight from the body, then follow the pit spline. Each
 -- chord starts at the previous endpoint. A miss verifies only that chord.
 -- This adapter reports static geometry, never the whereabouts of other cars.
@@ -83,20 +121,22 @@ function P.scan(ray,cfg,p,c,range)
   local function segment(nx,nz)
     local a,b=nx-x,nz-z
     local len=sqrt(a*a+b*b)
-    if len<.01 then return max(0,dist-half),'unknown' end
+    if len<.01 then return max(0,dist-half),'unknown','short' end
     local bound,why=len,nil
     for lane=-1,1 do
-      local hit,ny=ray(x,z+lane*width,a/len,b/len,len,0)
-      if not hit or hit~=hit or hit>len then return max(0,dist-half),'unknown' end
+      local hit,ny,cause=ray(x,z+lane*width,a/len,b/len,len,0,lane)
+      if not hit or hit~=hit or hit>len or hit<0 and hit~=-1 then
+        return max(0,dist-half),'unknown',cause or 'signal'
+      end
       if hit>=0 and hit<=bound then
         bound,why=hit,ny and ny>=.92 and 'unknown' or 'hit'
       end
     end
-    if why then return max(0,dist+bound-half),why end
+    if why then return max(0,dist+bound-half),why,why=='hit' and 'obstacle' or 'crest' end
     x,z,dist=nx,nz,dist+len
   end
-  local front,why=segment(half+5,0)
-  if front then return front,why end
+  local front,why,cause=segment(half+5,0)
+  if front then return front,why,cause end
   local goal=half+range
   local along=half+5
   while along<goal do
@@ -108,9 +148,9 @@ function P.scan(ray,cfg,p,c,range)
     local u=(at-a.s)/(b.s-a.s)
     local dx,dz=a.x+(b.x-a.x)*u-c.x,a.z+(b.z-a.z)*u-c.z
     local nx,nz=dx*c.fx+dz*c.fz,dz*c.fx-dx*c.fz
-    if nx<=x then return dist-half,'unknown' end
-    front,why=segment(nx,nz)
-    if front then return front,why end
+    if nx<=x then return dist-half,'unknown','heading' end
+    front,why,cause=segment(nx,nz)
+    if front then return front,why,cause end
   end
   return dist-half,'clear'
 end
@@ -143,7 +183,7 @@ function P.step(d,c,dt,cfg)
       -- 4 m/s^2 plus 0.35 s for pedal response. Include current speed
       -- even if the next curve already asks for a lower speed.
       local v=max(target,c.v)
-      p.front,p.scan=c.clearance(p,c,max(12,3+.35*v+v*v/8))
+      p.front,p.scan,p.cause=c.clearance(p,c,max(12,3+.35*v+v*v/8))
       local visible=sqrt(1.4^2+8*max(0,(p.front or 0)-1.3))-1.4
       if visible<target then target,p.reason=visible,p.scan or 'visible' end
     end

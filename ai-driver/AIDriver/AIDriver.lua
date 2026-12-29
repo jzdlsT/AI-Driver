@@ -611,7 +611,21 @@ local function clearance(pit,c,range)
     local hit=physics.raycastTrack(origin,f*dx+s*dz,length,point,normal)
     return hit,normal.y
   end
-  if pit then return P.scan(ray,track.vehicle,pit,c,range) end
+  if pit then
+    -- A pitching car must not aim the entire corridor into the road.
+    local norm=math.sqrt(f.x*f.x+f.z*f.z)
+    if not (norm>.5) then return 0,'unknown','pose' end
+    local fx,fz=f.x/norm,f.z/norm
+    local origin,direction=vec3(),vec3()
+    local function cast(x,y,z,dx,dy,dz,len)
+      origin.x,origin.y,origin.z=p.x+x*fx-z*fz,p.y+y,p.z+x*fz+z*fx
+      direction.x,direction.y,direction.z=dx*fx-dz*fz,dy,dx*fz+dz*fx
+      normal.y=0
+      local hit=physics.raycastTrack(origin,direction,len,point,normal)
+      return hit,normal.y
+    end
+    return P.scan(P.terrainRay(cast),track.vehicle,pit,c,range)
+  end
   return D.scan(ray,track.vehicle)
 end
 
@@ -649,7 +663,7 @@ local function trialFrame(tests,d,c)
   local heading=(math.atan2 or math.atan)(dx*c.fz-dz*c.fx,dx*c.fx+dz*c.fz)
   Trials.frame(tests,{distance=c.s%1*t.length,time=d.time,heading=heading,
     left=a.freeLo,right=a.freeHi,shock=d.wheelShock,
-    offset=d.error,lineOffset=d.lineOffset,merging=d.merging,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
+    offset=d.error,lineOffset=d.lineOffset,lineRequest=d.lineRequest,merging=d.merging,speed=c.v,gear=c.gear,rpm=c.rpm,status='ok',
     forwardX=c.fx,forwardZ=c.fz,
     gas=input.gas,brake=input.brake,steer=input.steer,observedGas=c.actualGas,
     driveLayout=t.vehicle.drive,carryRoom=d.carryRoom,
@@ -747,7 +761,7 @@ local function tick(dt)
     if track.dash then Dash.interrupt(track.dash,'pit') end
     c.box,c.inPit=car.isInPit,car.isInPit or car.isInPitlane
     c.limitKmh=within(sim.pitsSpeedLimit,5,150,40)
-    if not c.clearance then c.clearance=function() return 0,'unknown' end end
+    if not c.clearance then c.clearance=function() return 0,'unknown','pose' end end
     if not c.inPit then
       local ref=ac.trackProgressToWorldCoordinate(c.s)
       c.onRoute=P.joinable(track,c,ref)
@@ -756,8 +770,8 @@ local function tick(dt)
     local pit=d.pit
     if pit.reason and (merged or d.time>=(pit.nextReport or 0)) then
       pit.nextReport=d.time+1
-      log(('PIT kmh=%.1f target=%.1f limit=%.1f reason=%s scan=%s metres=%.1f join=%s'):format(
-        v*3.6,d.target*3.6,c.limitKmh,pit.reason,pit.scan or 'none',pit.front or 0,tostring(merged)))
+      log(('PIT kmh=%.1f target=%.1f limit=%.1f reason=%s scan=%s metres=%.1f join=%s cause=%s'):format(
+        v*3.6,d.target*3.6,c.limitKmh,pit.reason,pit.scan or 'none',pit.front or 0,tostring(merged),pit.cause or '-'))
     end
     status=d.pit.hold and '已制动，请接管 / Hold' or '驶出维修区 / Pit exit'
     input.steer,input.gas,input.brake=d.steer,d.gas,d.brake
@@ -1462,4 +1476,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.9')
+log('Ready 0.6.9.1')

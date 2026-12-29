@@ -1,5 +1,5 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.6.9',budget=30}
+local B={version='0.6.9.1',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -31,6 +31,9 @@ local function report(b)
   add('局部可见 / 请求',b.observed..' / '..b.asked)
   add('无影响 / 指令微小',b.idle..' / '..b.flat)
   add('响应失配 / 延后',b.mismatch..' / '..b.deferred)
+  add('指令 / 位移不足',b.command..' / '..b.motion)
+  add('踏板不足 / 早停',b.pedal..' / '..b.released)
+  add('走线锁定时长',('%.1f s'):format(b.lockSec))
   add('走线可比 / 胜',b.pairs..' / '..b.wins)
   add('未执行 / 失配',b.unseen..' / '..b.unmatched)
   add('中断 / 采纳',b.aborted..' / '..b.adopted)
@@ -53,6 +56,7 @@ local function report(b)
 end
 function B.new()
   return {n=0,valid=0,laps={},guards=0,repeats=0,rescue=0,pairs=0,wins=0,
+    command=0,motion=0,pedal=0,released=0,lockSec=0,
     started=0,compared=0,shapes=0,seam=0,sites={},variants={},wrap={},evidence={},
     asked=0,observed=0,idle=0,flat=0,mismatch=0,deferred=0,
     unseen=0,unmatched=0,adopted=0,aborted=0,samples=0,mae=0,result='进行中'}
@@ -88,6 +92,7 @@ function B.note(b,msg)
     b.groups=tonumber(msg:match('groups=(%d+)'))
   elseif msg:match('^detail ') or msg:match('^practice asked=') then
     local detail=msg:match('^detail ')
+    if detail then b.lockSec=b.lockSec+(tonumber(msg:match('lockSec=([%d.]+)')) or 0) end
     for key,value in msg:gmatch('(%a+)=(%d+)') do
       if detail and (key=='idle' or key=='flat' or key=='mismatch' or key=='deferred')
           or not detail and (key=='asked' or key=='observed') then
@@ -108,7 +113,11 @@ function B.note(b,msg)
       if site and not b.evidence[site] then b.compared=b.compared+1 b.evidence[site]=true end
       if b.wrap[site] then b.seam=b.seam+1 end
       if t=='win' then b.wins=b.wins+1 end
-    elseif t=='unobserved' then b.unseen=b.unseen+1
+    elseif t=='unobserved' then
+      b.unseen=b.unseen+1
+      local why=msg:match('cause=(%w+)')
+      if why=='command' or why=='motion' or why=='pedal' then b[why]=b[why]+1 end
+    elseif msg:match('^group released=') then b.released=b.released+1
     elseif t=='unmatched' then b.unmatched=b.unmatched+1
     elseif t=='interrupted' then b.aborted=b.aborted+1
     elseif msg:match(' adopted=') then b.adopted=b.adopted+1 end

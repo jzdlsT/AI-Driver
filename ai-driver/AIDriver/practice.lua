@@ -258,6 +258,7 @@ function P.cross(m,remaining,partial)
   local accepted={}
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
   local idle,flat,unmatched,deferred=0,0,0,0
+  local locked,seconds=0,0
   for i=0,m.n-1 do
     local c=m.cells[i]
     c.fresh=nil
@@ -269,7 +270,11 @@ function P.cross(m,remaining,partial)
     if partial and not r then
       -- The missing window has no vote, including on strike cooldown.
     elseif Line.locked(m,i) or Lift.locked(m,i) then
-      -- Same load and pedal policy in all three passes.
+      -- Count only covered time held constant by a line comparison.
+      local a=m.rows[i]
+      if Line.locked(m,i) and a and a.start and a.finish and a.finish>a.start then
+        locked,seconds=locked+1,seconds+a.finish-a.start
+      end
     elseif c.watch then
       if r then
         c.watch=c.watch-1
@@ -368,7 +373,8 @@ function P.cross(m,remaining,partial)
     nextCount=0
   end
   if m.grid then
-    m.log(('detail idle=%d flat=%d mismatch=%d deferred=%d'):format(idle,flat,unmatched,deferred))
+    m.log(('detail idle=%d flat=%d mismatch=%d deferred=%d locked=%d lockSec=%.3f'):format(
+      idle,flat,unmatched,deferred,locked,seconds))
   end
   m.log(('practice asked=%d observed=%d faster=%d blocked=%d pending=%d binding=%d support=%.2f accepted=%s'):format(
     asked,observed,better,blocked,nextCount,binding,m.support or .5,better>0 and table.concat(accepted,',') or '-'))
