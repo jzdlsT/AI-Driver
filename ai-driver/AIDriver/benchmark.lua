@@ -1,5 +1,5 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.6.8.1',budget=30}
+local B={version='0.6.9',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -25,6 +25,12 @@ local function report(b)
   add('救援圈',b.rescue)
   add('纵向误差',b.samples>0 and ('%.3f m/s²'):format(b.mae) or '—')
   add('拟合样本',b.samples)
+  add('已试 / 总弯组',b.started..' / '..(b.groups or '—'))
+  add('可比弯组 / 形状数',b.compared..' / '..b.shapes)
+  add('跨线可比次数',b.seam)
+  add('局部可见 / 请求',b.observed..' / '..b.asked)
+  add('无影响 / 指令微小',b.idle..' / '..b.flat)
+  add('响应失配 / 延后',b.mismatch..' / '..b.deferred)
   add('走线可比 / 胜',b.pairs..' / '..b.wins)
   add('未执行 / 失配',b.unseen..' / '..b.unmatched)
   add('中断 / 采纳',b.aborted..' / '..b.adopted)
@@ -47,6 +53,8 @@ local function report(b)
 end
 function B.new()
   return {n=0,valid=0,laps={},guards=0,repeats=0,rescue=0,pairs=0,wins=0,
+    started=0,compared=0,shapes=0,seam=0,sites={},variants={},wrap={},evidence={},
+    asked=0,observed=0,idle=0,flat=0,mismatch=0,deferred=0,
     unseen=0,unmatched=0,adopted=0,aborted=0,samples=0,mae=0,result='进行中'}
 end
 function B.open(storage)
@@ -76,10 +84,29 @@ function B.note(b,msg)
   if msg:match('^guard at=') then
     b.guards=b.guards+1
     if (tonumber(msg:match('hit=(%d+)')) or 0)>1 then b.repeats=b.repeats+1 end
+  elseif msg:match('^course groups=') then
+    b.groups=tonumber(msg:match('groups=(%d+)'))
+  elseif msg:match('^detail ') or msg:match('^practice asked=') then
+    local detail=msg:match('^detail ')
+    for key,value in msg:gmatch('(%a+)=(%d+)') do
+      if detail and (key=='idle' or key=='flat' or key=='mismatch' or key=='deferred')
+          or not detail and (key=='asked' or key=='observed') then
+        b[key]=b[key]+tonumber(value)
+      end
+    end
   elseif msg:match('^group ') then
+    local id,variant=msg:match('reference=(%d+) shape=(%d+)')
+    if id then
+      if not b.sites[id] then b.started=b.started+1 b.sites[id]=true end
+      if not b.variants[variant] then b.shapes=b.shapes+1 b.variants[variant]=true end
+      b.wrap[id]=msg:match('wrap=true')
+    end
     local t=msg:match('result=(%w+)')
     if t=='win' or t=='hold' then
       b.pairs=b.pairs+1
+      local site=msg:match('id=(%d+)')
+      if site and not b.evidence[site] then b.compared=b.compared+1 b.evidence[site]=true end
+      if b.wrap[site] then b.seam=b.seam+1 end
       if t=='win' then b.wins=b.wins+1 end
     elseif t=='unobserved' then b.unseen=b.unseen+1
     elseif t=='unmatched' then b.unmatched=b.unmatched+1

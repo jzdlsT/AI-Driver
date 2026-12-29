@@ -25,4 +25,5 @@ arg={'compare','wide','high','self','summary','31'}
 dofile('test_loop_050.lua')
 assert(starts==1 and passes==30 and ends==1 and normal==0)
 assert(report.state=='完成' and report.rows:find('30 / 30') and not report.rows:find('不作对照'))
+assert(report.rows:find('已试 / 总弯组|2 / 2') and report.rows:find('可比弯组 / 形状数|2 / 4'))
 print('PASS integrated 30 attempts, parked, isolated')

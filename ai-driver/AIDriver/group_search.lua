@@ -213,12 +213,14 @@ local function score(m,z,r)
   local g=z.group
   local result,gain,dv,noise=evaluate(z,r)
   if gain then
+    g.compared=true
     z.count=z.count+1
     z.gain=z.gain+gain
     if result=='win' then z.wins=z.wins+1 end
   end
-  m.log(('group id=%d shape=%d pair=%s result=%s n=%d wins=%d gain=%.4f exit=%.2f noise=%.4f turnTV=%.3f gasTV=%.3f'):format(
-    g.id,z.path.variant,z.pedal and z.pedal.kind or '-',result,z.count,z.wins,gain or 0,dv or 0,noise or 0,z.b.turn,z.b.gas))
+  m.log(('group id=%d shape=%d pair=%s result=%s n=%d wins=%d gain=%.4f exit=%.2f noise=%.4f turnTV=%.3f gasTV=%.3f turnDelta=%.3f gasDelta=%.3f'):format(
+    g.id,z.path.variant,z.pedal and z.pedal.kind or '-',result,z.count,z.wins,gain or 0,dv or 0,noise or 0,z.b.turn,z.b.gas,
+    z.b.turn-(z.a.turn+r.turn)*.5,z.b.gas-(z.a.gas+r.gas)*.5))
   if z.count>=2 and z.wins==z.count then
     for j=g.first,g.last do m.paths[j%m.n]=z.path end
     if z.pedal then
@@ -235,8 +237,14 @@ local function score(m,z,r)
   end
   if z.count>=2 or z.tries>=3 then
     -- Retain uncertain shapes for another pass with the pedals co-adapted.
-    if z.count>0 and not z.pedal then g.recheck=z.path.variant end
-    g.next=z.path.variant%4+1
+    if z.count>0 and not z.pedal then
+      -- Revisit the best measured shape with a pedal change only after
+      -- trying another line. No vote is shared between these experiments.
+      local mean=z.gain/z.count
+      if not g.recheck or mean>g.retryGain then
+        g.recheck,g.retryGain=z.path.variant,mean
+      end
+    end
     if z.count>0 then
       if z.pedal then g.step=z.path.step*.83 end
       if g.hint==z.path.variant then g.hint=nil save(m) end
@@ -264,12 +272,49 @@ function G.probe(m,i,kind)
       and (not z.group.wrap or (i>=z.group.first)==(not z.tail)) then return z.pedal end
 end
 
+-- Balance first probes across transform families, then across signs.
+-- Never override a stored retest hint. A failed proposal has no vote.
+local variants={1,3,2,4}
+local function candidate(m,g)
+  local pair=g.recheck and (g.tested or 0)>=2 and choosePedal(m,g)
+  local first=pair and g.recheck or (g.hint and not (g.shapes and g.shapes[g.hint]) and g.hint)
+  if first then
+    local path=makePath(m,g,first)
+    if path then return path,pair end
+  end
+  local order={}
+  for _,id in ipairs(variants) do
+    if id~=first then
+      local uses=(g.shapes and g.shapes[id] or 0)
+      local count=m.shapes[id] or 0
+      local j=#order+1
+      while j>1 do
+        local p=order[j-1]
+        if p.uses<uses or p.uses==uses and p.count<=count then break end
+        order[j]=p
+        j=j-1
+      end
+      order[j]={id=id,uses=uses,count=count}
+    end
+  end
+  for _,v in ipairs(order) do
+    local path=makePath(m,g,v.id)
+    if path then return path end
+  end
+end
+
 local function schedule(m,remaining)
-  local best,chosen=0,nil
+  local best,chosen,tier=0,nil,-1
+  m.shapes=m.shapes or {}
+  local budget,blocked,missing,pinched=0,0,0,0
   for _,g in ipairs(m.groups) do
     -- Leave enough laps for both interventions and the true next-lap exit.
     local need=g.wrap and 10 or 5
-    if not g.accepted and g.priority and (not remaining or remaining>=need) then
+    if g.accepted then
+      -- Incumbent stays active and has no need for a new baseline.
+    elseif remaining and remaining<need then budget=budget+1
+    elseif not g.priority then missing=missing+1
+    else
       local lock,fresh={},0
       local ok=true
       for j=g.first-1,g.last+1 do
@@ -281,33 +326,38 @@ local function schedule(m,remaining)
         lock[i]=true
       end
       local rank=(g.priority+.35+min(2,g.age*.07)+(g.hint and .2 or 0))/(1+g.visits+.32*fresh)
-      -- Let a productive local search finish before locking the whole group.
-      if ok and (fresh==0 or g.age>=8) and rank>best then
-        local pair=g.recheck and choosePedal(m,g)
-        local id=pair and g.recheck or g.next or g.hint or 1+g.visits%4
-        for k=0,3 do
-          local path=makePath(m,g,1+(id+k-1)%4)
-          if path then
-            chosen={i=g.id,group=g,lock=lock,path=path,phase=1,wins=0,count=0,tries=0,gain=0,
-              pedal=k==0 and pair or nil}
-            best=rank
-            break
-          end
-        end
+      -- A seam trial uses ten crossings. Reserve an early slot, before
+      -- a second ordinary trial or a noisy comparison consumes the budget.
+      local due=g.wrap and g.visits==0 and (m.started or remaining and remaining<17)
+      local level=due and 3 or g.visits==0 and 2 or not g.compared and 1 or 0
+      if not ok or (fresh>0 and g.age<8 and not due) then blocked=blocked+1
+      elseif level>tier or level==tier and rank>best then
+        local path,pair=candidate(m,g)
+        if path then
+          chosen={i=g.id,group=g,lock=lock,path=path,phase=1,wins=0,count=0,tries=0,gain=0,pedal=pair}
+          best,tier=rank,level
+        else pinched=pinched+1 end
       end
     end
   end
+  m.log(('course queue=%d remaining=%s budget=%d blocked=%d missing=%d pinched=%d'):format(
+    chosen and chosen.i or -1,tostring(remaining or 'open'),budget,blocked,missing,pinched))
   if not chosen then return end
-  local g=chosen.group
+  local g,id=chosen.group,chosen.path.variant
+  m.started=true
+  m.shapes[id]=(m.shapes[id] or 0)+1
+  g.shapes=g.shapes or {}
+  if not g.shapes[id] then g.tested=(g.tested or 0)+1 end
+  g.shapes[id]=(g.shapes[id] or 0)+1
   g.visits,g.age=g.visits+1,0
-  if chosen.pedal then g.recheck=nil end
+  if chosen.pedal then g.recheck,g.retryGain=nil,nil end
   m.route=chosen
   for i in pairs(chosen.lock) do
     local c=m.cells[i]
     c.value,c.pending,c.ref,c.used,c.probe,c.wait=c.base,nil,nil,nil,nil,nil
   end
-  m.log(('group reference=%d shape=%d from=%.1f span=%.1f pair=%s'):format(
-    g.id,chosen.path.variant,g.start,g.span,chosen.pedal and chosen.pedal.kind or '-'))
+  m.log(('group reference=%d shape=%d from=%.1f span=%.1f pair=%s wrap=%s'):format(
+    g.id,chosen.path.variant,g.start,g.span,chosen.pedal and chosen.pedal.kind or '-',tostring(g.wrap)))
 end
 
 function G.cross(m,remaining,partial)

@@ -601,16 +601,18 @@ local function transmit(d,c,dt)
 end
 
 -- Match the controller's XZ steering sign even on banked surfaces.
-local function clearance()
+local function clearance(pit,c,range)
   local p,f,u,s=car.position,car.look,car.up,car.side
   if s.z*f.x-s.x*f.z<0 then s=s*(-1) end
   local point,normal=vec3(),vec3()
-  return D.scan(function(x,z,dx,dz,length,height)
+  local function ray(x,z,dx,dz,length,height)
     local origin=p+u*(.16+height)+f*x+s*z
     normal.y=0
     local hit=physics.raycastTrack(origin,f*dx+s*dz,length,point,normal)
     return hit,normal.y
-  end,track.vehicle)
+  end
+  if pit then return P.scan(ray,track.vehicle,pit,c,range) end
+  return D.scan(ray,track.vehicle)
 end
 
 -- The engineering display is sampled independently of rendering and focus.
@@ -745,11 +747,18 @@ local function tick(dt)
     if track.dash then Dash.interrupt(track.dash,'pit') end
     c.box,c.inPit=car.isInPit,car.isInPit or car.isInPitlane
     c.limitKmh=within(sim.pitsSpeedLimit,5,150,40)
+    if not c.clearance then c.clearance=function() return 0,'unknown' end end
     if not c.inPit then
       local ref=ac.trackProgressToWorldCoordinate(c.s)
       c.onRoute=P.joinable(track,c,ref)
     end
     local merged=P.step(d,c,dt,track.vehicle)
+    local pit=d.pit
+    if pit.reason and (merged or d.time>=(pit.nextReport or 0)) then
+      pit.nextReport=d.time+1
+      log(('PIT kmh=%.1f target=%.1f limit=%.1f reason=%s scan=%s metres=%.1f join=%s'):format(
+        v*3.6,d.target*3.6,c.limitKmh,pit.reason,pit.scan or 'none',pit.front or 0,tostring(merged)))
+    end
     status=d.pit.hold and '已制动，请接管 / Hold' or '驶出维修区 / Pit exit'
     input.steer,input.gas,input.brake=d.steer,d.gas,d.brake
     input.requestedGearIndex=0
@@ -1453,4 +1462,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.8.1')
+log('Ready 0.6.9')

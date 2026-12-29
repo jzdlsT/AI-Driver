@@ -149,6 +149,7 @@ function P.fail(m,s,approaches)
     end
     reset(c)
     c.probe,c.learned,c.step=nil,nil,nil
+    c.defer,c.unseen=nil,nil
     if approaches then
       -- A failed entry can involve older, accepted gains upstream as well.
       -- Require repeatable passes before probing that approach again.
@@ -190,7 +191,7 @@ local function propose(c,r,support)
   if c.bad then step=min(step,(c.bad-c.base)*.5) end
   if step<.01 then return false end
   c.value,c.ref,c.pending,c.tries,c.confirm=c.base+step,r,true,0,nil
-  c.used=false
+  c.used,c.boundRetry=false,nil
   return true
 end
 
@@ -256,6 +257,7 @@ function P.cross(m,remaining,partial)
   local lastPedal=-3
   local accepted={}
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
+  local idle,flat,unmatched,deferred=0,0,0,0
   for i=0,m.n-1 do
     local c=m.cells[i]
     c.fresh=nil
@@ -291,7 +293,16 @@ function P.cross(m,remaining,partial)
         local acted=c.used and ((abs(dg)>.008 and dg*(r.g-old.g)>0 and abs(r.g-old.g)>.006)
           or (abs(db)>.006 and db*(r.b-old.b)>0 and abs(r.b-old.b)>.004))
         local gain=(old.seconds-r.seconds)/old.seconds
-        if acted then observed=observed+1 else blocked=blocked+1 end
+        if c.used then c.unseen=nil end
+        if acted then
+          observed=observed+1
+          c.defer,c.unseen=nil,nil
+        else
+          blocked=blocked+1
+          if not c.used then idle=idle+1
+          elseif abs(dg)<=.008 and abs(db)<=.006 then flat=flat+1
+          else unmatched=unmatched+1 end
+        end
         if m.grid and acted and gain>.003 and (m.support or .5)<.32 and not c.confirm then
           -- Less authority to correct an entry: require a second clean gain.
           c.confirm,c.used,c.wait,c.tries=true,false,seam,1
@@ -304,11 +315,18 @@ function P.cross(m,remaining,partial)
           accepted[better]=tostring(i)
           reset(c)
         elseif acted and gain<-.008 or c.tries>=1 then
-          if acted then c.bad=min(c.bad or c.value,c.value) end
+          if acted then c.bad=min(c.bad or c.value,c.value)
+          elseif m.grid and not c.confirm and not c.used and not c.boundRetry then
+            -- A failed actuator check is not a finding about available
+            -- grip. Give pedal trials a turn, then retry from a fresh pass.
+            c.unseen=min(5,(c.unseen or 0)+1)
+            if c.unseen>=2 then c.defer=c.unseen-1 end
+          end
           reset(c)
           c.stalled=true
           retry=true -- collect the next reference back at baseline
         else
+          c.boundRetry=c.used
           c.tries,c.used=c.tries+1,false
           c.wait=seam
           retry=true
@@ -322,7 +340,13 @@ function P.cross(m,remaining,partial)
         lastPedal=i
         c.stalled=false
       elseif not retry then
-        if propose(c,r,m.support or .5) then c.wait=seam end
+        -- When other windows are improving, the approach is still
+        -- changing. Re-measure now rather than skipping a new entry.
+        if m.quiet==0 then c.defer,c.unseen=nil,nil end
+        if c.defer and c.defer>0 then
+          c.defer=c.defer-1
+          deferred=deferred+1
+        elseif propose(c,r,m.support or .5) then c.wait=seam end
       end
     elseif c.pending then
       reset(c)
@@ -342,6 +366,9 @@ function P.cross(m,remaining,partial)
     P.abort(m)
     m.searching=false
     nextCount=0
+  end
+  if m.grid then
+    m.log(('detail idle=%d flat=%d mismatch=%d deferred=%d'):format(idle,flat,unmatched,deferred))
   end
   m.log(('practice asked=%d observed=%d faster=%d blocked=%d pending=%d binding=%d support=%.2f accepted=%s'):format(
     asked,observed,better,blocked,nextCount,binding,m.support or .5,better>0 and table.concat(accepted,',') or '-'))

@@ -72,6 +72,49 @@ function P.joinable(t,c,ref)
   end
   return false
 end
+-- Trace a short straight from the body, then follow the pit spline. Each
+-- chord starts at the previous endpoint. A miss verifies only that chord.
+-- This adapter reports static geometry, never the whereabouts of other cars.
+function P.scan(ray,cfg,p,c,range)
+  local t,i=p.route,p.i
+  local half,width=cfg.halfLength or 1.95,cfg.halfWidth or .8
+  local x,z,dist=0,0,0
+  local origin=t[i].s
+  local function segment(nx,nz)
+    local a,b=nx-x,nz-z
+    local len=sqrt(a*a+b*b)
+    if len<.01 then return max(0,dist-half),'unknown' end
+    local bound,why=len,nil
+    for lane=-1,1 do
+      local hit,ny=ray(x,z+lane*width,a/len,b/len,len,0)
+      if not hit or hit~=hit or hit>len then return max(0,dist-half),'unknown' end
+      if hit>=0 and hit<=bound then
+        bound,why=hit,ny and ny>=.92 and 'unknown' or 'hit'
+      end
+    end
+    if why then return max(0,dist+bound-half),why end
+    x,z,dist=nx,nz,dist+len
+  end
+  local front,why=segment(half+5,0)
+  if front then return front,why end
+  local goal=half+range
+  local along=half+5
+  while along<goal do
+    along=min(goal,along+10)
+    local at=origin+along
+    while i<#t and t[i+1].s<at do i=i+1 end
+    if i>=#t then return dist-half,'end' end
+    local a,b=t[i],t[i+1]
+    local u=(at-a.s)/(b.s-a.s)
+    local dx,dz=a.x+(b.x-a.x)*u-c.x,a.z+(b.z-a.z)*u-c.z
+    local nx,nz=dx*c.fx+dz*c.fz,dz*c.fx-dx*c.fz
+    if nx<=x then return dist-half,'unknown' end
+    front,why=segment(nx,nz)
+    if front then return front,why end
+  end
+  return dist-half,'clear'
+end
+
 function P.step(d,c,dt,cfg)
   local p=d.pit
   local t=p.route
@@ -89,16 +132,27 @@ function P.step(d,c,dt,cfg)
     -- Follow the session limit with a delay margin; slow for the stall,
     -- a tight turn, or a short remaining length of visible route.
     local k=math.abs(math.tan(angle*cfg.lock))/cfg.wheelbase
-    target=min((c.limitKmh or 40)/3.6-.55,sqrt(3.2/max(.001,k)),
-      sqrt(max(0,8*(t[#t].s-a.s-10))))
-    if c.box then target=min(target,3.5) end
-  end
-  if c.clearance then
-    local front=c.clearance()
-    target=min(target,sqrt(max(0,(cfg.adaptiveLaunch and 10 or 6)*(front-1.3))))
+    target=max(0,(c.limitKmh or 40)/3.6-.55)
+    p.reason='limit'
+    local curve=sqrt(3.2/max(.001,k))
+    local ending=sqrt(max(0,8*(t[#t].s-a.s-10)))
+    if curve<target then target,p.reason=curve,'turn' end
+    if ending<target then target,p.reason=ending,'end' end
+    if c.box and target>3.5 then target,p.reason=3.5,'box' end
+    if c.clearance then
+      -- 4 m/s^2 plus 0.35 s for pedal response. Include current speed
+      -- even if the next curve already asks for a lower speed.
+      local v=max(target,c.v)
+      p.front,p.scan=c.clearance(p,c,max(12,3+.35*v+v*v/8))
+      local visible=sqrt(1.4^2+8*max(0,(p.front or 0)-1.3))-1.4
+      if visible<target then target,p.reason=visible,p.scan or 'visible' end
+    end
+  elseif c.clearance then
+    target=min(target,sqrt(max(0,6*(c.clearance()-1.3))))
   end
   if e>10 or dir<.15 or c.unstable or c.gear<0 or dt>.3 or p.stuck>7
     or t[#t].s-a.s<10 or (c.forward and c.forward<-.5) then p.hold=true end
+  if p.hold then p.reason="hold" end
   d.steer=d.steer+clamp(clamp(angle,-.85,.85)-d.steer,-2*dt,2*dt)
   d.target,d.limit,d.error,d.time=p.hold and 0 or target,'pit',e,d.time+dt
   if cfg.adaptiveLaunch then
