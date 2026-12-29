@@ -68,7 +68,7 @@ ui={Font={Title=1},StyleColor={},StyleVar={},WindowFlags={ThinScrollbar=1},
   itemActive=noop,itemHovered=noop,dummy=noop,pushFont=noop,popFont=noop,
   pushStyleVar=noop,popStyleVar=noop,pushStyleColor=noop,popStyleColor=noop}
 local panel=require('./panel')
-local v={active=false,pending=false,waiting=false,training=true,mode='training',policy='self',slot=1,
+local v={canTest=true,active=false,pending=false,waiting=false,training=true,mode='training',policy='self',slot=1,
   goal=15,goalText='15',freeze=false,after=true,attempts=8,valid=8,learning='标定中',
   inPit=true,status='手动驾驶',binding='J',speed='0',gear=0,gas=0,brake=0,steer=0,
   last='--:--.---',best='--:--.---',assists='MT     TC  3/12     ABS  3/8',
@@ -77,14 +77,14 @@ local function frame(x,y,z,page,action,file)
   openFrame(x,y,action,file)
   local ans=panel.draw(v,{zoom=z,page=page,running=v.active,pending=v.pending})
   closeFrame()
-  local button=assert(hits[v.active and '##ad_manual' or '##ad_start'])
+  local button=assert(hits[v.active and '##ad_manual' or page=='benchmark' and '##ad_bench_start' or '##ad_start'])
   assert(button.bottom<=height and button.top>=0)
   return ans
 end
 local function grid()
   for _,sz in ipairs({{276,238},{300,370},{344,490},{366,518},{520,700},{603,340},{604,238},{604,340},{720,390},{970,520}}) do
     for _,z in ipairs({-6,0,8}) do
-      for _,page in ipairs({'main','more','slot','policy'}) do frame(sz[1],sz[2],z,page) end
+      for _,page in ipairs({'main','more','slot','policy','benchmark'}) do frame(sz[1],sz[2],z,page) end
     end
   end
 end
@@ -119,7 +119,7 @@ assert(frame(362,516,0,'more','stop').act=='finish')
 assert(frame(730,382,0,'main','finish').act=='toggle')
 v.finishing=true
 assert(frame(276,238,8,'more','manual').act=='manual' and not hits['##ad_finish'])
-print('360 size, state and zoom combinations passed')
+print('450 size, state and zoom combinations passed')
 
 -- Exercise the real UI adapter, authority transitions and persisted settings.
 local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,isWindowForeground=true,
@@ -224,3 +224,36 @@ interact('more')
 interact()
 assert(labels['实体方向轴'] and labels['游戏方向盘'])
 print('PASS seamless stationary brake hold, cancellation, timeout, device remap and neutral arm')
+
+interact('manual')
+interact('lock')
+interact()
+assert(labels['版本测试指标'])
+interact('benchmark')
+interact()
+assert(labels['开始测试 · 30 圈'])
+game.isOnlineRace=true
+interact('bench_start')
+game.isOnlineRace=false
+interact()
+assert(labels['开始测试 · 30 圈'])
+local pref=saved['driver040p1:preferences:']
+local last=saved['benchmark1:last:']
+assert(last.serial==0)
+car.brake=1
+interact('bench_start')
+interact()
+assert(last.serial==0 and labels['开始测试 · 30 圈'])
+car.brake=0
+interact('bench_start')
+interact()
+assert(last.serial==1 and labels['紧急手动'] and labels['计时尝试'],table.concat(logs,' '):sub(-360))
+assert(pref.mode=='seamless' and pref.goal==0)
+assert(table.concat(logs,' '):find('policy=self trainingGoal=30',1,true))
+interact('manual')
+interact()
+assert(last.state=='中断' and labels['无感交接'] and pref.goal==0)
+interact('benchmark')
+interact()
+assert(labels['上次 · 中断'])
+print('PASS version test launch, online and brake exclusions, stop and restore')

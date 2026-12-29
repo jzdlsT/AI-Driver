@@ -1,0 +1,135 @@
+-- A test has fresh in-memory learning state. Reports never feed the driver.
+local B={version='0.6.8.1',budget=30}
+local function clock(ms)
+  if not ms then return '—' end
+  ms=math.floor(ms+.5)
+  return ('%d:%02d.%03d'):format(math.floor(ms/60000),math.floor(ms/1000)%60,ms%1000)
+end
+local function delta(ms) return ms and ('%+.3f s'):format(ms/1000) or '—' end
+local function report(b)
+  local rows={}
+  local function add(k,v) rows[#rows+1]=k..'|'..tostring(v) end
+  add('版本',B.version)
+  add('计时尝试',b.n..' / '..B.budget)
+  add('有效 / 无效',b.valid..' / '..(b.n-b.valid))
+  add('有效率',b.n>0 and ('%.1f%%'):format(b.valid*100/b.n) or '—')
+  for _,i in ipairs({1,5,10,B.budget}) do
+    add('第 '..i..' 圈',b.n<i and '—' or b.laps[i] and clock(b.laps[i]) or '无效')
+  end
+  add('有效最快',clock(b.best))
+  add('首圈至最快',delta(b.laps[1] and b.best-b.laps[1]))
+  add('末五圈均值',clock(b.avg))
+  add('末五圈标准差',b.sd and ('%.3f s'):format(b.sd/1000) or '—')
+  add('最优连续五圈',clock(b.best5))
+  add('保护 / 重复',b.guards..' / '..b.repeats)
+  add('救援圈',b.rescue)
+  add('纵向误差',b.samples>0 and ('%.3f m/s²'):format(b.mae) or '—')
+  add('拟合样本',b.samples)
+  add('走线可比 / 胜',b.pairs..' / '..b.wins)
+  add('未执行 / 失配',b.unseen..' / '..b.unmatched)
+  add('中断 / 采纳',b.aborted..' / '..b.adopted)
+  add('出房至并入',b.pitTime and ('%.2f s'):format(b.pitTime) or b.pit and '未并入' or '未从房出发')
+  if b.changed then add('条件变动','不作对照') end
+  if b.result=='完成' and b.samples==0 then add('缺少标定','不作对照') end
+  if b.disabled then add('学习中断','不作对照') end
+  if b.previous then
+    add('同档上次',b.previous.version)
+    add('上次有效圈',b.previous.valid..' / '..B.budget)
+    add('上次连续五圈',clock(b.previous.five))
+    add('上次保护',b.previous.guards)
+    add('上次最快',clock(b.previous.best))
+    if b.result=='完成' and b.best and b.samples>0 and not b.changed and not b.disabled then
+      add('最快差值',delta(b.best-b.previous.best))
+    end
+  end
+  add('跨车迁移','待成对测试')
+  return table.concat(rows,'\n')
+end
+function B.new()
+  return {n=0,valid=0,laps={},guards=0,repeats=0,rescue=0,pairs=0,wins=0,
+    unseen=0,unmatched=0,adopted=0,aborted=0,samples=0,mae=0,result='进行中'}
+end
+function B.open(storage)
+  local ok,db=pcall(storage,{title='',rows='',state='',serial=0},'benchmark1:last:')
+  if ok and db then return db end
+end
+function B.prepare(b,db,storage,profile,condition,pit,log)
+  b.db,b.log,b.pit=db,log,pit
+  b.title=profile..' '..condition
+  b.id=db and db.serial+1 or 1
+  if db then db.serial=b.id end
+  local ok,prior=pcall(storage,{best=0,version='',valid=0,five=0,guards=0},'benchmark1:ref:'..b.title)
+  if ok and prior then
+    b.ref=prior
+    if prior.best>0 then b.previous={best=prior.best,version=prior.version,valid=prior.valid,
+      five=prior.five>0 and prior.five or nil,guards=prior.guards} end
+  end
+  log(('start v=%s run=%d budget=%d cold=1 profile=%s'):format(B.version,b.id,B.budget,b.title))
+  B.save(b)
+end
+function B.save(b)
+  b.rows=report(b)
+  if b.db then b.db.title,b.db.rows,b.db.state=b.title,b.rows,b.result end
+end
+function B.note(b,msg)
+  if not b or b.result~='进行中' then return end
+  if msg:match('^guard at=') then
+    b.guards=b.guards+1
+    if (tonumber(msg:match('hit=(%d+)')) or 0)>1 then b.repeats=b.repeats+1 end
+  elseif msg:match('^group ') then
+    local t=msg:match('result=(%w+)')
+    if t=='win' or t=='hold' then
+      b.pairs=b.pairs+1
+      if t=='win' then b.wins=b.wins+1 end
+    elseif t=='unobserved' then b.unseen=b.unseen+1
+    elseif t=='unmatched' then b.unmatched=b.unmatched+1
+    elseif t=='interrupted' then b.aborted=b.aborted+1
+    elseif msg:match(' adopted=') then b.adopted=b.adopted+1 end
+  elseif msg:match('^disabled ') or msg:match('^interrupt reason=profile .*disabled=true') then b.disabled=true end
+end
+function B.lap(b,number,ms,timed,rescue,model)
+  if b.result~='进行中' or number~=b.n+1 or number>B.budget then return end
+  b.n=number
+  if timed and ms>0 then
+    b.laps[number]=ms
+    b.valid=b.valid+1
+    b.best=math.min(b.best or ms,ms)
+  end
+  if rescue then b.rescue=b.rescue+1 end
+  b.avg,b.sd=nil,nil
+  if number>=5 then
+    local s,q=0,0
+    for i=number-4,number do
+      local v=b.laps[i]
+      if not v then s=nil break end
+      s,q=s+v,q+v*v
+    end
+    if s then
+      b.avg=s/5
+      b.sd=math.sqrt(math.max(0,q/5-b.avg*b.avg))
+      b.best5=math.min(b.avg,b.best5 or b.avg)
+    end
+  end
+  b.samples,b.mae=model.n,model.mae
+  b.log(('lap run=%d attempt=%d valid=%d ms=%d best=%d five=%.2f guard=%d repeatGuard=%d samples=%d mae=%.4f'):format(
+    b.id,b.n,b.valid,b.laps[b.n] or 0,b.best or 0,b.avg or 0,b.guards,b.repeats,b.samples,b.mae))
+  if number==B.budget then B.close(b,'budget') else B.save(b) end
+end
+function B.close(b,why)
+  if not b or not b.log or b.result~='进行中' then return end
+  b.result=b.n==B.budget and '完成' or '中断'
+  B.save(b)
+  b.log(('end run=%d reason=%s state=%s %s'):format(b.id,why,b.result,b.rows:gsub('\n',' ')))
+  if b.ref and b.result=='完成' and b.best and b.samples>0 and not b.changed and not b.disabled then
+    b.ref.valid,b.ref.five,b.ref.guards=b.valid,b.best5 or 0,b.guards
+    b.ref.best,b.ref.version=b.best,B.version
+  end
+end
+function B.view(b,db)
+  local r=b or db
+  if not r or not r.rows or r.rows=='' then return end
+  local state=b and b.result or r.state
+  if not b and state=='进行中' then state='未完成' end
+  return {title=r.title,state=state,rows=r.rows,live=b~=nil}
+end
+return B

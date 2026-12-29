@@ -1,0 +1,28 @@
+-- Isolated synthetic circuit. Exercise the full game-side callback path.
+local starts,passes,ends,normal=0,0,0,0
+local report
+learningFixture={tick=function() end,setup=function(api,sim)
+  local get=api.storage
+  api.storage=function(layout,k)
+    if k:match('^lab05') or k:match('^trial062:') or k:match('^group068:') then normal=normal+1 end
+    local db=get(layout,k)
+    if k=='benchmark1:last:' then report=db end
+    if layout.mode then db.mode,db.goal='key',13 end
+    return db
+  end
+  ui.button=function(label)
+    if starts==0 and label:find('Benchmark') then return true end
+  end
+  local sink=api.log
+  api.log=function(msg)
+    if msg:match('^ADBench start') then starts=starts+1 end
+    if msg:match('^ADBench lap') then passes=passes+1 end
+    if msg:match('^ADBench end') then ends=ends+1 print(msg) end
+    sink(msg)
+  end
+end}
+arg={'compare','wide','high','self','summary','31'}
+dofile('test_loop_050.lua')
+assert(starts==1 and passes==30 and ends==1 and normal==0)
+assert(report.state=='完成' and report.rows:find('30 / 30') and not report.rows:find('不作对照'))
+print('PASS integrated 30 attempts, parked, isolated')

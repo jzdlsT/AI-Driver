@@ -124,7 +124,13 @@ local function hero(v,x,y,w,h,f)
     text(x,y+hn,w,h-hn,v.assists,f-2,dim)
   end
 end
-local function actions(v,out,x,y,w,h,f)
+local function actions(v,out,x,y,w,h,f,testing)
+  if testing and not v.waiting and not v.active and not v.pending then
+    if not v.canTest then
+      text(x,y,w,h,'测试存档不可用',f,alert,0)
+    elseif button('bench_start',x,y,w,h,'开始测试 · 30 圈',f,mint,navy) then out.act='benchmark' end
+    return
+  end
   if v.waiting or v.active then
     local left=floor((w-8)*.56)
     if v.waiting then
@@ -217,8 +223,9 @@ local function drawer(v,out,p,x,y,w,avail,wide)
   local function pick(key,title,name)
     local click,hover=hit(key,x,y,w,r)
     if hover then box(x,y,w,r,card,5) end
-    text(x+2,y,w*.39,r,title,f,dim)
-    text(x+w*.39,y,w*.61-24,r,name,f,light,1,bold)
+    local part=key=='benchmark' and .60 or .39
+    text(x+2,y,w*part,r,title,f,dim)
+    text(x+w*part,y,w*(1-part)-24,r,name,f,light,1,bold)
     text(x+w-19,y,17,r,'›',f+7,mint,0,number)
     if click then out.page=key end
     y=y+r
@@ -229,7 +236,35 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
     end
   end
-  if p.page=='slot' then
+  if p.page=='benchmark' then
+    local b=v.benchmark
+    section('版本测试指标',b and (b.live and b.state or '上次 · '..b.state) or '离线单车')
+    if not v.testing then
+      text(x,y,w,r,v.active and '先完成当前驾驶' or '当前车与赛道 · 独立冷启动',f-1,dim)
+      y=y+r
+      text(x,y,w,r,'出场圈不计 · 无效圈计入',f-1,dim)
+      y=y+r
+    end
+    if b then
+      thin(x,y,w) y=y+gap
+      local car,layout=b.title:match('^[^:]*:([^:]+):([^:]+)')
+      if car then
+        text(x,y,w,r,car,f-1,light) y=y+r
+        text(x,y,w,r,layout,f-1,dim) y=y+r
+      end
+      for key,value in b.rows:gmatch('([^|\n]+)|([^\n]+)') do
+        if key=='有效最快' or key=='保护 / 重复' or key=='走线可比 / 胜' then
+          thin(x,y,w) y=y+gap
+        end
+        row(key,value,value=='无效' and alert or key=='有效最快' and mint or light)
+      end
+    else
+      row('检查点','1 / 5 / 10 / 30')
+      row('稳定性','连续五圈')
+      row('诊断','保护与走线')
+      row('完成后','收车回房')
+    end
+  elseif p.page=='slot' then
     section('调校存档','独立保存')
     local cw=(w-gap*2)/3
     for i=1,9 do
@@ -242,6 +277,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     text(x,y,w,r,'更换车辆调校时可切换存档',f-2,dim) y=y+r
   elseif p.page=='more' then
     stopNow()
+    pick('benchmark','版本测试指标',v.testing and '查看实时' or '30 圈')
     section('驾驶选项',v.binding and '切换键  '..v.binding)
     if not v.active and not v.pending and v.mode=='key' then
       switch('rebind','修改切换键',v.rebind)
@@ -325,6 +361,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         on and ink(24,66,68) or card,on and mint or dim) then out.mode=pair[1] end
     end
     y=y+r+gap
+    pick('benchmark','版本测试指标','30 圈')
     pick('slot','调校存档',('%02d'):format(v.slot))
     thin(x,y,w) y=y+gap
     if v.training then
@@ -338,6 +375,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       pedals(v,x,y,w,5.55*f,f) y=y+5.7*f
     end
   else
+    if v.testing then pick('benchmark','版本测试指标','查看实时') end
     local title='有效圈  '..tostring(v.valid)
     local caption=v.learning
     if v.training then
@@ -386,7 +424,7 @@ function P.draw(v,prefs)
   if width<180 or height<120 then return out end
   local zoom=prefs.zoom or 0
   local p=P.layout(width,height,zoom)
-  if prefs.running~=v.active or prefs.pending~=v.pending then prefs.page='main' end
+  if prefs.running~=v.active or prefs.pending~=v.pending then prefs.page=v.testing and 'benchmark' or 'main' end
   prefs.running,prefs.pending=v.active,v.pending
   p.page=prefs.page or 'main'
   local x,y=origin.x+p.pad,origin.y
@@ -409,7 +447,7 @@ function P.draw(v,prefs)
   thin(x,y,w)
   hero(v,x,y,w,p.hero,f)
   y=y+p.hero+4
-  actions(v,out,x,y,w,p.action,f)
+  actions(v,out,x,y,w,p.action,f,p.page=='benchmark')
   y=y+p.action+p.pad*.63
   local sx,sy,sw=origin.x,y,width
   if p.wide then

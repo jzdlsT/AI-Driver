@@ -26,6 +26,12 @@ local archive
 local function diagnostic(fn,...)
   if archive and not pcall(fn,archive,...) then archive=nil end
 end
+local Bench=require('./benchmark')
+local bench,benchDB=nil,Bench.open(ac.storage)
+local function learningStorage(layout,k)
+  if bench then return layout end
+  return ac.storage(layout,k)
+end
 local trialSamples=0
 local function trialLog(s)
   -- Limit only the text mirror. Scoring uses all samples in Trials.frame.
@@ -35,6 +41,7 @@ local function trialLog(s)
   elseif s:match('^health ') then
     ac.log(('AD50 mirror samples=%d logged=%d stride=5'):format(trialSamples,math.min(2200,math.ceil(trialSamples/5))))
   end
+  if bench then Bench.note(bench,s) end
   diagnostic(Archive.note,s)
   ac.log('AD50 '..s)
 end
@@ -65,6 +72,7 @@ if ac.storage then
 end
 local goalText,goalError,editing=tostring(goal),false,false
 local function persist()
+  if bench then return end
   if preferences then preferences.mode,preferences.finishLap=hand.mode,hand.finishLap end
   if preferences then preferences.goal,preferences.pilot043,preferences.slot043=goal,policy,slot end
 end
@@ -254,6 +262,14 @@ end
 local rescueEnabled=true
 local function log(msg) record(msg) ac.log('AIDriver | '..msg) end
 local function traceLog(msg) ac.log('AD45 '..msg) end
+local function restoreMode(reason)
+  if not bench then return end
+  local b=bench
+  bench=nil
+  hand.mode,hand.finishLap,freeze,goal=b.mode,b.after,b.freeze,b.goal
+  local ok=pcall(Bench.close,b,reason)
+  if not ok then ac.log('ADBench close failed') end
+end
 local function release(reason)
   H.clear(hand)
   pending=nil
@@ -275,6 +291,7 @@ local function release(reason)
   log(reason)
   diagnostic(Archive.flush,reason)
   archive=nil
+  restoreMode(reason)
   state=nil
 end
 local function yieldCar(reason,intent)
@@ -373,7 +390,7 @@ local function start(fromPit,resuming)
     local cfg=vehicle(carID)
     local dash
     if policy=='self' then
-      dash=Dash.open(labKey(),ac.storage,car.ffbMultiplier)
+      dash=Dash.open(labKey(),learningStorage,car.ffbMultiplier)
       cfg.envelope=Capability.build(dash,cfg,within(car.gearCount,1,12,6))
       cfg.knownEdges=type(sim.allowedTyresOut)=='number' and sim.allowedTyresOut>=0
     end
@@ -414,10 +431,10 @@ local function start(fromPit,resuming)
   if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
   if track.dash and profile and hand.mode=='training' and not fixed then
     local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial062:'..id)
+    local ok,storage=pcall(learningStorage,{hints='',cursor=0},'trial062:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
-    local opened,book=pcall(ac.storage,{groups=''},'group068:'..id)
+    local opened,book=pcall(learningStorage,{groups=''},'group068:'..id)
     Trials.enablePractice(state.trials,track,opened and book or nil)
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
   end
@@ -453,6 +470,13 @@ local function start(fromPit,resuming)
   assert(input,'No control interface')
   status='驾驶中  /  Active'
   log(('Start %s %s length=%.2f lap=%d'):format(ac.getCarID(0),ac.getTrackFullID('-'),track.length,state.lap))
+  if bench then
+    local condition=('%s g%.3f t%.1f fuel%.1f %s'):format(tostring(sim.raceSessionType),
+      sim.roadGrip or -1,sim.roadTemperature or -1,car.fuel or -1,pit and 'pit' or 'track')
+    Bench.prepare(bench,benchDB,ac.storage,profile,condition,pit~=nil,function(s)
+      ac.log('ADBench '..s)
+    end)
+  end
   event('authority '..hand.mode..(resuming and ' resume' or ' explicit')..' finishLap='..tostring(hand.finishLap))
   if track.dash then
     event(('dashboard prior=%d profile=%s persistent=%s'):format(track.dash.model.n,profile or 'session',tostring(track.dash.store~=nil)))
@@ -482,6 +506,22 @@ local function beginDrive()
     return
   end
   start(true)
+end
+local function runBenchmark()
+  if state or input or pending or bench or hand.waiting then return end
+  local reason=available(true)
+  if reason then status=reason return end
+  if not benchDB then status='测试存档不可用' return end
+  if not sim.isWindowForeground or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) then
+    status='请在前台座舱启动' return
+  end
+  if policy~='self' or not labKey() then status='车辆或赛道信息不足' return end
+  bench=Bench.new()
+  bench.mode,bench.after,bench.freeze,bench.goal=hand.mode,hand.finishLap,freeze,goal
+  hand.mode,freeze,goal='training',false,Bench.budget
+  local ok,err=pcall(start,true)
+  if not ok then release(tostring(err))
+  elseif not input then restoreMode(status) end
 end
 local function requestDrive()
   if hand.mode=='seamless' then
@@ -724,6 +764,7 @@ local function tick(dt)
     if merged then
       d.pit,d.lastCross,d.lap,d.gameValid=nil,nil,car.lapCount,car.isLapValid
       d.throttleOverride,d.brakeOverride=0,0
+      if bench then bench.pitTime=d.time end
       event('Pit exit joined')
     end
     return
@@ -742,13 +783,14 @@ local function tick(dt)
     if track.dash and currentProfile~=profile then
       if not track.freeze then pcall(Dash.save,track.dash) end
       profile=currentProfile
-      track.dash=Dash.open(profile,ac.storage,car.ffbMultiplier)
+      track.dash=Dash.open(profile,learningStorage,car.ffbMultiplier)
       d.wetStart,d.gripStart=wet(),sim.roadGrip
       track.vehicle.envelope=Capability.build(track.dash,track.vehicle,within(car.gearCount,1,12,6))
       mismatch=true
       event('dashboard profile changed')
     end
     if mismatch then
+      if bench then bench.changed=true end
       d.changed,d.mixed,d.stable=true,true,0
     elseif d.changed then
       d.stable=d.stable+dt
@@ -965,6 +1007,15 @@ local function tick(dt)
     end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
       car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.hadRescue==true))..' clean='..tostring(ok))
+    if bench and attempt then
+      if not d.trials or (d.trials.disabled and d.attempts<d.goal) then bench.disabled=true end
+      local wrote=pcall(Bench.lap,bench,d.attempts,car.previousLapTimeMs,timed,d.hadRescue,track.dash.model)
+      if not wrote then
+        status='测试记录失败，收车'
+        ac.log('ADBench write failed')
+        d.finishing,d.dirty=true,true
+      end
+    end
     credited=timed
     if timed then
       last=car.previousLapTimeMs
@@ -1227,6 +1278,12 @@ local function classic(dt)
     local ok,err=pcall(toggle)
     if not ok then release(tostring(err)) end
   end
+  if not state and not pending and not hand.waiting and benchDB
+      and ui.button('版本测试指标 · 30 圈 / Benchmark') then
+    local ok,err=pcall(runBenchmark)
+    if not ok then release(tostring(err)) end
+    return
+  end
   ui.separator()
   local info=policy=='legacy' and ('Target %.0f'):format((d and d.target or 0)*3.6) or policies[policy]
   if d and d.t.dash and input and state==d then
@@ -1248,6 +1305,11 @@ local function classic(dt)
   end
   if active and state and hand.mode=='training' and ui.button('紧急手动 / Manual now') then release('Emergency manual') end
   if hand.waiting and ui.button('锁定手动 / Cancel return') then H.clear(hand) status='手动  /  Manual' end
+  local report=Bench.view(bench,benchDB)
+  if report and (bench or not active) then
+    ui.text('版本测试指标 · '..report.state)
+    for k,v in report.rows:gmatch('([^|\n]+)|([^\n]+)') do ui.text(k..'   '..v) end
+  end
   local ref=M.baseline(memory)
   local phase=({collecting='采样中',building='完善中',steady='稳定'})[M.phase(memory)]
   if policy=='self' then
@@ -1328,7 +1390,8 @@ local function responsive()
     local ok,value=pcall(Controls.inspect)
     if ok then rawAxes=value end
   end
-  local vm={rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
+  local vm={benchmark=Bench.view(bench,benchDB),testing=bench~=nil,canTest=benchDB~=nil,
+    rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
     splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
     slot=slot,goal=active and d.goal or goal,goalText=goalText,invalid=goalError,freeze=freeze,frozen=frozen,
     after=hand.finishLap,attempts=d and d.attempts or 0,valid=training and d and valid-d.validStart or valid,
@@ -1368,7 +1431,10 @@ local function responsive()
   end
   if out.after~=nil then hand.finishLap=out.after pcall(persist) end
   if out.rescue~=nil then rescueEnabled=out.rescue end
-  if out.act=='toggle' then
+  if out.act=='benchmark' then
+    local ok,err=pcall(runBenchmark)
+    if not ok then release(tostring(err)) end
+  elseif out.act=='toggle' then
     local ok,err=pcall(toggle)
     if not ok then release(tostring(err)) end
   elseif out.act=='finish' and d and not d.finishing and not d.resetWait then finish(false)
@@ -1387,4 +1453,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.8')
+log('Ready 0.6.8.1')
