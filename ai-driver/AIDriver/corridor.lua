@@ -50,7 +50,7 @@ local function replan(d,c,i,look,drift,span)
   local ref=0
   if m and m.paths and not d.dirty and (not d.mixed or d.verifiedClock) and not d.trials.disabled
       and (d.trials.ready or d.trials.restore) and not d.trials.paused and not d.changed then
-    ref=Line.shape({paths=m.paths,width=m.width},(c.s*d.t.length+reach)%d.t.length)
+    ref=Line.shape(m,(c.s*d.t.length+reach)%d.t.length,true)
   end
   local carry=e+.5*reach*tangent
   local goal=clamp(.55*carry+.45*ref,lo,hi)
@@ -110,7 +110,7 @@ function C.aim(d,c,i,last,look,tx,tz)
           and not d.gap and not d.recovery then
         d.routeModel=t.practice
         here=Line.shape(t.practice,c.s*d.t.length)
-        target=Line.shape(t.practice,(c.s*d.t.length+look)%d.t.length)
+        target=Line.shape(t.practice,(c.s*d.t.length+look)%d.t.length,false,c.s*d.t.length+look>=d.t.length)
       end
       local offset=clamp(target+(e-here)*retain,lo,hi)
       d.lineOffset=offset-clamp(e*retain,lo,hi)

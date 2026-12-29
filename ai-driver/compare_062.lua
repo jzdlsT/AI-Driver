@@ -20,6 +20,7 @@ end,setup=function(ac,sim)
   ac.log=function(s)
     if s:find('^AD50 pause begin') then paused=true end
     if s:find('^AD50 pause end') then resumed=true end
+    if s:find('^AD50 group ') or s:find('^AD50 course ') then print(s) end
     if s:find('^AD50 practice ') then
       assert(not paused or resumed)
       if resumed and s:find('asked=[1-9]') then after=true end

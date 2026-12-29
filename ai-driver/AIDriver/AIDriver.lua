@@ -417,7 +417,8 @@ local function start(fromPit,resuming)
     local ok,storage=pcall(ac.storage,{hints='',cursor=0},'trial062:'..id)
     state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
     state.trials.corner=state.corner
-    Trials.enablePractice(state.trials)
+    local opened,book=pcall(ac.storage,{groups=''},'group068:'..id)
+    Trials.enablePractice(state.trials,track,opened and book or nil)
     trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
   end
   state.goal,state.attempts,state.validStart=hand.mode=='training' and goal or 0,0,valid
@@ -1386,4 +1387,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.7')
+log('Ready 0.6.8')

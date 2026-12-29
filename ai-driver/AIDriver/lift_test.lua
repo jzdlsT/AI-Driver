@@ -1,6 +1,8 @@
 -- Solo, session-only comparison of easing a brief brake or retaining drive.
 -- Keep approach, action and exit free from simultaneous load/line changes.
 local L={}
+local Course=require('./course')
+local Line=require('./line_search')
 local min,max,abs=math.min,math.max,math.abs
 local function unit(x) return max(0,min(1,x)) end
 
@@ -113,7 +115,7 @@ function L.cross(m,remaining,partial,window)
       local fresh=0
       for j=i-1,i+3 do
         local c=m.cells[j]
-        if c.watch or c.hold or m.route and j>=m.route.first-1 and j<=m.route.last+1 then eligible=false end
+        if c.watch or c.hold or Line.locked(m,j) then eligible=false end
         if c.fresh then fresh=fresh+1 end
       end
       local score=demand/(1+(cell.attempts or 0)*3+fresh*2)
@@ -145,7 +147,7 @@ function L.apply(m,d,c,g,b,spare)
       or c.unstable or (c.spin or 0)>.04 or d.slip>1 or abs(d.beta or 0)>.03
       or abs(d.error)>1.3 or abs(d.steer)>.16 or d.recovery or d.finishing
       or c.pit or c.override or d.merging or d.stopAfter then return g,b end
-  local x=c.s*d.t.length/m.width
+  local x=Course.x(m,c.s*d.t.length)
   local i=math.floor(x)%m.n
   local cell=m.cells[i]
   if cell.watch or cell.hold then return g,b end

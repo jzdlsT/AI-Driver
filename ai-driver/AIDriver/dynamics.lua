@@ -71,7 +71,7 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
     if base then
       local turn=a.turn
       if d.routeModel then
-        local y,k=Line.shape(d.routeModel,(c.s*t.length+s)%t.length)
+        local y,k=Line.shape(d.routeModel,(c.s*t.length+s)%t.length,false,c.s*t.length+s>=t.length)
         -- First order offset-curve curvature, signed in corridor coordinates.
         if y~=0 then turn=abs((a.k<0 and -turn or turn)/(1-a.k*y)+k) end
       end

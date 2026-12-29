@@ -136,8 +136,8 @@ end
 
 -- A local guard changes that comparison. Other non-overlapping trials still
 -- have to match their own measured entry and exit states.
-function T.enablePractice(t)
-  t.practice=Practice.new(t.length,t.log)
+function T.enablePractice(t,course,book)
+  t.practice=Practice.new(t.length,t.log,course,book)
 end
 
 function T.invalidate(t,at,approaches)

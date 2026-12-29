@@ -1,6 +1,8 @@
 -- Local driver experiments during load discovery. No game dependencies.
 -- One input per site, bounded to the reference cell, scored over its exit.
 local S={}
+local Course=require('./course')
+local Groups=require('./group_search')
 local Lift=require('./lift_test')
 local min,max,abs=math.min,math.max,math.abs
 local function unit(x) return max(0,min(1,x)) end
@@ -71,12 +73,14 @@ function S.apply(m,d,c,g,b,spare,brake)
       or c.disconnected or c.assisted or c.gear<1 or d.locked or d.gap
       or c.unstable or (c.spin or 0)>.04 or d.slip>1 or abs(d.beta or 0)>.03
       or abs(d.error)>1.3 or abs(d.steer)>.14 then return g,b end
-  local x=c.s*d.t.length/m.width
+  local x=Course.x(m,c.s*d.t.length)
   local cell=m.cells[math.floor(x)%m.n]
   d.pedalBlock=nil
-  if not cell or cell.hold or not (cell.probe or cell.learned) then return g,b end
+  if not cell or cell.hold then return g,b end
   local kind=b>0 and 'press' or 'hold'
-  local probe=cell.probe and cell.probe.kind==kind and cell.probe
+  local pair=m.grid and Groups.probe(m,math.floor(x)%m.n,kind)
+  if not (pair or cell.probe or cell.learned) then return g,b end
+  local probe=pair or cell.probe and cell.probe.kind==kind and cell.probe
   local amount=(cell.learned and cell.learned[kind] or 0)+(probe and probe.step or 0)
   if amount<=0 then d.pedalBlock="mismatch" return g,b end
   d.pedalBlock="reserve"

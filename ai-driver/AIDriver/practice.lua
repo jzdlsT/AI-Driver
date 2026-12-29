@@ -1,13 +1,17 @@
 -- Session-only exploration for solo practice. Compare local load estimates,
 -- pedal changes and line changes without a lap-wide pace parameter.
 local P={}
+local Course=require('./course')
+local Groups=require('./group_search')
 local Lift=require('./lift_test')
 local Line=require('./line_search')
 local Search=require('./pedal_search')
 local floor,abs,max,min=math.floor,math.abs,math.max,math.min
-function P.new(length,log)
-  local n=max(8,floor(length/55+.5))
-  local m={n=n,width=length/n,log=log,cells={},rows={},searching=true,quiet=0}
+function P.new(length,log,course,book)
+  -- Legacy fixtures with no geometry retain their original coordinates.
+  local grid=course and Course.build(course)
+  local n=grid and grid.n or max(8,floor(length/55+.5))
+  local m={n=n,width=length/n,log=log,grid=grid,book=book,paths=grid and {} or nil,cells={},rows={},searching=true,quiet=0}
   for i=0,n-1 do m.cells[i]={base=1,value=1,visits=0} end
   return m
 end
@@ -45,7 +49,7 @@ end
 -- Interpolate around the lap seam, also for the braking preview ahead.
 function P.factor(m,s,reference)
   if not m then return 1 end
-  local x=s/m.width-.5
+  local x=Course.x(m,s)-.5
   local i=floor(x)
   local a,b=m.cells[i%m.n],m.cells[(i+1)%m.n]
   if reference then return a.base+(b.base-a.base)*(x-i) end
@@ -55,7 +59,7 @@ end
 -- Record only binding changes in the controller relative to a preview
 -- computed on this same frame with pending proposals removed.
 function P.touch(m,s)
-  local x=s/m.width-.5
+  local x=Course.x(m,s)-.5
   local i=floor(x)
   for j=i,i+1 do
     local c=m.cells[j%m.n]
@@ -65,7 +69,7 @@ end
 
 function P.sample(m,f)
   if not m or not m.searching then return end
-  local i=floor(f.distance/m.width)%m.n
+  local i=floor(Course.x(m,f.distance))%m.n
   if f.speed<5 then m.last=nil return end
   -- The sample immediately after wrapping can precede the official lap
   -- callback. Never append it to the start of the just-completed lap.
@@ -73,13 +77,20 @@ function P.sample(m,f)
   m.index=i
   local a=m.rows[i] or {n=0,g=0,b=0,gas=0,brake=0,need=0,steer=0}
   m.rows[i]=a
-  local position=f.distance-i*m.width
-  if not a.start and position<.25*m.width then a.start=f.time-position/f.speed end
-  if position>.75*m.width then a.finish=f.time+(m.width-position)/f.speed end
+  local e=m.grid and m.grid.edge
+  local width=e and e[i+1]-e[i] or m.width
+  local position=f.distance-(e and e[i] or i*m.width)
+  if not a.start and position<.25*width then a.start=f.time-position/f.speed end
+  if position>.75*width then a.finish=f.time+(width-position)/f.speed end
+  if e then Groups.observe(m,a,f) end
   Line.sample(a,f)
-  Lift.sample(a,f,m.lift and m.lift.i==i and position/m.width)
+  Lift.sample(a,f,m.lift and m.lift.i==i and position/width)
   Search.observe(a,f)
-  if f.interrupted or not f.observedGas or not f.observedBrake then m.last=nil return end
+  if f.interrupted or not f.observedGas or not f.observedBrake then
+    if e then a.run,a.since,a.suffix,a.blocked=nil,nil,0,true end
+    m.last=nil
+    return
+  end
   -- Strong, settled deceleration is evidence that a driver can correct
   -- an optimistic entry. It is not a lateral grip measurement.
   local p=m.last
@@ -91,6 +102,7 @@ function P.sample(m,f)
     end
   end
   m.last={time=f.time,speed=f.speed,brake=f.observedBrake}
+  if e then Course.observe(a,f) end
   a.n=a.n+1
   a.g,a.b=a.g+f.observedGas,a.b+f.observedBrake
   a.gas,a.brake=a.gas+f.gas,a.brake+f.brake
@@ -102,7 +114,7 @@ end
 
 local function reset(c)
   c.value,c.ref,c.pending,c.tries=c.base,nil,false,0
-  c.used,c.wait=nil,nil
+  c.used,c.wait,c.confirm=nil,nil,nil
 end
 function P.abort(m)
   if not m then return end
@@ -120,10 +132,10 @@ end
 -- failures even at the original prior.
 function P.fail(m,s,approaches)
   if not m then return end
-  local i=floor(s/m.width)
+  local i=floor(Course.x(m,s))
   local reach=2
   for _,a in ipairs(approaches or {}) do
-    if math.abs(a.at-s)<1 then reach=max(reach,math.ceil(a.reach/m.width)+1) end
+    if math.abs(a.at-s)<1 then reach=max(reach,Course.back(m,i,a.reach)+1) end
   end
   for j=-reach,1 do
     Line.cancel(m,(i+j)%m.n)
@@ -177,7 +189,7 @@ local function propose(c,r,support)
   local step=support*(.08+.17*math.sqrt(r.need))/(1+2*r.steer+math.sqrt(c.visits)*.34)
   if c.bad then step=min(step,(c.bad-c.base)*.5) end
   if step<.01 then return false end
-  c.value,c.ref,c.pending,c.tries=c.base+step,r,true,0
+  c.value,c.ref,c.pending,c.tries,c.confirm=c.base+step,r,true,0,nil
   c.used=false
   return true
 end
@@ -186,7 +198,7 @@ end
 -- of an existing comparison, not just the lap with the intervention.
 function P.prefix(m,rescue)
   if not m or not m.searching or not m.index then return end
-  local stop=m.index-(rescue and math.ceil(600/m.width) or 1)
+  local stop=m.index-(rescue and Course.back(m,m.index,600) or 1)
   local rows={trials={},rescue=rescue}
   if not rescue then
     rows.route,rows.lift=m.route,m.lift
@@ -199,7 +211,7 @@ function P.prefix(m,rescue)
     end
     if c.pending or c.probe then
       rows.trials[i]={base=c.base,value=c.value,ref=c.ref,used=c.used,tries=c.tries,
-        pending=c.pending,probe=c.probe,wait=c.wait}
+        pending=c.pending,probe=c.probe,wait=c.wait,confirm=c.confirm}
     end
   end
   return rows
@@ -219,6 +231,7 @@ function P.resume(m,rows,remaining)
       if i<m.n-2 and (r.pending and r.ref or r.probe) then
         c.value,c.ref,c.pending,c.tries=r.value,r.ref,r.pending,r.tries
         c.used,c.probe=full and r.used or false,r.probe
+        c.confirm=r.confirm
         if c.probe and not full then c.probe.used=nil end
         if full then scored=scored+1 else retry=retry+1 end
       end
@@ -279,7 +292,11 @@ function P.cross(m,remaining,partial)
           or (abs(db)>.006 and db*(r.b-old.b)>0 and abs(r.b-old.b)>.004))
         local gain=(old.seconds-r.seconds)/old.seconds
         if acted then observed=observed+1 else blocked=blocked+1 end
-        if acted and gain>.003 then
+        if m.grid and acted and gain>.003 and (m.support or .5)<.32 and not c.confirm then
+          -- Less authority to correct an entry: require a second clean gain.
+          c.confirm,c.used,c.wait,c.tries=true,false,seam,1
+          retry=true
+        elseif acted and gain>.003 then
           c.fresh=true
           c.previous,c.base=c.base,c.value
           c.visits,c.stalled=c.visits+1,false
@@ -321,7 +338,7 @@ function P.cross(m,remaining,partial)
   m.tail,m.rows=m.rows,{}
   if partial then m.tail=nil end
   if not partial then m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0 end
-  if not partial and not m.route and not m.lift and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
+  if not partial and not m.route and not m.lift and (not m.grid or m.groups and m.round>=7) and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
     P.abort(m)
     m.searching=false
     nextCount=0

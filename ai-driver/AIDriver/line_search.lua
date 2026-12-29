@@ -1,6 +1,7 @@
 -- Solo engineering runs only. One alternating reference / trial / reference
 -- per linked section. Keep the measured trajectory separate from the aim.
 local L={}
+local Groups=require('./group_search')
 local min,max,abs,floor=math.min,math.max,math.abs,math.floor
 
 function L.sample(a,f)
@@ -31,11 +32,13 @@ local function measure(m,z)
 end
 
 function L.locked(m,i)
+  if m.grid then return Groups.locked(m,i) end
   local z=m.route
   return z and i>=z.first-1 and i<=z.last+1
 end
 
 function L.cancel(m,i)
+  if m.grid then return Groups.cancel(m,i) end
   if m.route and (not i or L.locked(m,i)) then
     m.log(('line discarded=interrupted cell=%d'):format(m.route.i))
     m.route=nil
@@ -45,14 +48,15 @@ end
 
 -- C2-continuous compact bump. Distance, offset in metres, second
 -- derivative in inverse metres. No aiming outside the local corridor.
-function L.shape(m,s)
+function L.shape(m,s,baseline,ahead)
+  if m and m.grid then return Groups.shape(m,s,baseline,ahead) end
   if not m or not m.paths then return 0,0 end
   local x=s/m.width
   local z=m.route
   local y,k=0,0
   for i=floor(x)-1,floor(x)+1 do
     local h=m.paths[i] or 0
-    if z and z.phase==2 and z.i==i then h=h+z.step end
+    if not baseline and z and z.phase==2 and z.i==i then h=h+z.step end
     if h~=0 then
       local u=(x-i-.5)/1.5
       local w=1-u*u
@@ -68,6 +72,7 @@ local function comparable(a,b)
 end
 
 function L.cross(m,remaining,partial)
+  if m.grid then return Groups.cross(m,remaining,partial) end
   if not partial then m.round=(m.round or 0)+1 end
   local z=m.route
   if z then
