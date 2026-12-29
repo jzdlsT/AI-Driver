@@ -1,6 +1,6 @@
 """Upgrade a verified 0.6.5 installation or roll back to it. AC must be closed."""
 import argparse
-from package_app import AC, FILES_065, FILES
+from package_app import AC, FILES_065, FILES_066 as FILES
 from update_030 import upgrade
 
 

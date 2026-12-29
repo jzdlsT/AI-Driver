@@ -1,5 +1,5 @@
 -- Pass the actual CSP adapter callbacks from test_driver.lua.
-return function(car,sim,input,callbacks,track,logs)
+return function(car,sim,input,callbacks,track,logs,selectPolicy)
   local H=require('./handover')
   local h=H.new()
   local idle={turn=0,gas=0,brake=0}
@@ -66,7 +66,7 @@ return function(car,sim,input,callbacks,track,logs)
     if id:sub(1,8)=='manual1:' then return legacy end
     return layout
   end
-  panel('P1 对照')
+  selectPolicy('legacy')
   panel('按键切换')
   key=true
   for i=1,15 do frame() end
@@ -76,7 +76,7 @@ return function(car,sim,input,callbacks,track,logs)
   assert(quarantine and legacy.record==prior)
   key=false frame() press() released()
   sim.isPaused=true press() released() sim.isPaused=false
-  panel('A 动态入弯 · 对照')
+  selectPolicy('entry')
   panel('无感交接','Drive')
   frame()
   assert(input.steer~=math.huge,logs[#logs])
@@ -121,7 +121,7 @@ return function(car,sim,input,callbacks,track,logs)
     released()
   end
   ui.inputText=function() return '2' end
-  panel('B 轨迹推演 · 对照')
+  selectPolicy('rollout')
   panel('AI 训练','Drive')
   for j=1,3 do
     car.lapCount=car.lapCount+1
@@ -141,7 +141,7 @@ return function(car,sim,input,callbacks,track,logs)
   panel(nil,'Manual now') released()
   frame()
   ui.inputText=nil
-  panel('A 动态入弯 · 对照')
+  selectPolicy('entry')
   panel('按键切换','Drive')
   car.rpm=7800
   for i=1,150 do frame(.002) if input.gearUp then break end end

@@ -3,6 +3,8 @@ local D=require('./driver')
 local LapClock=require('./lap_clock')
 local Sectors=require('./sectors')
 local sectors
+local Pedals=require('./pedal_trace')
+local history=Pedals.new()
 local PedalSearch=require('./pedal_search')
 local S=require('./speed_plan')
 local M=require('./experience')
@@ -57,7 +59,7 @@ if ac.storage then
   local ok,p=pcall(ac.storage,{mode='key',finishLap=false,goal=0,policy='entry',pilot043='self',slot043=1},'driver040p1:preferences:')
   if ok and p and (p.mode=='key' or p.mode=='seamless' or p.mode=='training') then
     preferences,hand.mode,hand.finishLap=p,p.mode,p.finishLap
-    goal,policy=lapGoal(p.goal),policies[p.pilot043] and p.pilot043 or 'self'
+    goal,policy=lapGoal(p.goal),'self'
     slot=math.floor(math.max(1,math.min(9,tonumber(p.slot043) or 1)))
   end
 end
@@ -284,6 +286,7 @@ end
 ac.onRelease(function() if input then release('Closed') end end)
 ac.onCarJumped(0,function()
   H.clear(hand)
+  if pending and pending.brakeWait then release('Car reset') return end
   if not input then return end
   if state.pitRequest then return end
   if state.resetWait then state.resetSeen=true else release('Car reset') end
@@ -328,11 +331,20 @@ local function start(fromPit,resuming)
   local reason=available(fromPit)
   if reason then status=reason return end
   if not sim.isWindowForeground then status='Start from cockpit' return end
-  if car.gas>.1 or car.brake>.1 then status='Release pedals' return end
+  if car.gas>.1 or car.brake>.1 then
+    status=car.brake>.1 and ('刹车 %.0f%%'):format(car.brake*100) or '请松油门'
+    if hand.mode=='seamless' then log('seamless '..status) end
+    return
+  end
   if hand.mode=='seamless' and not resuming then
-    local ok,p=pcall(Controls.calibrate,car)
+    device=nil
+    local ok,p,why=pcall(Controls.calibrate,car)
     device=ok and p or nil
-    if not device then status='回正方向盘并松踏板，或选按键模式' return end
+    if not device then
+      status=ok and why or '无法校准轴'
+      log('seamless '..status)
+      return
+    end
   elseif hand.mode~='seamless' then device=nil end
   H.clear(hand)
   if not car.autoShift and (not within(car.gearCount,1,12,nil) or not within(car.rpmLimiter,1000,24000,nil)) then
@@ -391,7 +403,8 @@ local function start(fromPit,resuming)
   if hand.mode=='training' and policy~='legacy' and policy~='self' and not fixed then track.search=Search.new(pace) end
   if policy~='legacy' and policy~='self' then track.vehicle.box=track.vehicle.box or {power={},down={}} end
   state=D.new(track,pace)
-  sectors=Sectors.new()
+  sectors=Sectors.new(layout)
+  history=Pedals.new()
   if track.dash then
     local ok,obj=pcall(Archive.open,ac.storage,journal and journal.id,
       table.concat({carID,layout,profile or '-',hand.mode,fixed and 'fixed' or 'live'},' '))
@@ -457,7 +470,23 @@ local function start(fromPit,resuming)
     tostring(car.tractionControlModes),tostring(car.absMode),tostring(car.absModes),tostring(pit~=nil)))
 end
 
+-- Briefly wait for a stationary brake hold to clear after explicit activation.
+-- Never take a depressed pedal as neutral or override a held brake.
+local function beginDrive()
+  if hand.mode=='seamless' and sim.isWindowForeground and not available(true)
+      and car.speedMs<.25 and car.gear>=0 and car.gas<=.04 and car.brake>.04 then
+    pending={age=0,brakeWait=true,quiet=0,layout=ac.getTrackFullID('-'),id=ac.getCarID(0),kind=sim.raceSessionType}
+    status='等待松刹车'
+    log(('seamless waiting brake=%.3f'):format(car.brake))
+    return
+  end
+  start(true)
+end
 local function requestDrive()
+  if hand.mode=='seamless' then
+    device=nil
+    log(('seamless request gas=%.3f brake=%.3f kmh=%.1f'):format(car.gas,car.brake,car.speedKmh))
+  end
   if hand.mode=='training' and goalError then
     status='请输入 0 至 999 的整数'
     return
@@ -471,7 +500,7 @@ local function requestDrive()
     status='等待驾驶舱 / Waiting'
     return
   end
-  start(true)
+  beginDrive()
 end
 
 local function transmit(d,c,dt)
@@ -658,7 +687,9 @@ local function tick(dt)
   if d.throttleOverride>=.16 then yieldCar('Throttle takeover',true) return end
   if hand.mode=='seamless' and device and sim.isWindowForeground then
     local p=physical()
-    if not p then event('physical device lost, automatic return disabled')
+    if not p then
+      event('physical device lost, stopping solo drive')
+      d.stopAfter,d.finishing,d.dirty=nil,true,true
     elseif H.touch(hand,p,dt) then yieldCar('Physical takeover',true) return end
   end
   c.override=d.brakeOverride>0 or d.throttleOverride>0
@@ -1060,13 +1091,17 @@ local function toggle()
   elseif action=='stop' then finish(false) end
 end
 local function clearStraight()
-  if not track or car.gear<1 or car.speedMs<4 or car.wheelsOutside~=0
-    or car.gas>.03 or car.brake>.03 or math.abs(car.acceleration.x)>.18
-    or not car.localAngularVelocity or math.abs(car.localAngularVelocity.y)>.10 then return false end
-  local i=math.floor(car.splinePosition*track.n+.5)%track.n
+  if not track or car.gear<1 or car.speedMs<4 then return false,'等待前进' end
+  if car.wheelsOutside~=0 then return false,'请回赛道' end
+  if car.gas>.03 or car.brake>.03 then return false,'踏板未松开' end
+  if math.abs(car.acceleration.x)>.18 or not car.localAngularVelocity
+      or math.abs(car.localAngularVelocity.y)>.10 then return false,'车身未稳' end
+  -- Compare against the nearest point on a segment, not a single sample
+  -- of the racing line at the simulator spline coordinate.
+  local i,dist=H.project(track,car.splinePosition,car.position)
+  if not i or dist>3 then return false,'距参考线过远' end
   local a,b=track.p[i],track.p[(i+1)%track.n]
-  if (a.x-car.position.x)^2+(a.z-car.position.z)^2>9
-    or ((b.x-a.x)*car.look.x+(b.z-a.z)*car.look.z)<.98*a.ds then return false end
+  if ((b.x-a.x)*car.look.x+(b.z-a.z)*car.look.z)<.98*a.ds then return false,'车头未对正' end
   for j=0,math.ceil(car.speedMs/track.step) do
     local p=track.p[(i+j)%track.n]
     if math.abs(p.k)*car.speedMs^2>2.2 then return false end
@@ -1088,11 +1123,10 @@ local function update(dt)
       H.clear(hand) status='手动  /  Manual' return
     end
     local p=physical()
-    if H.resume(hand,p,clearStraight(),dt) then start(false,true)
-    else
-      status=not p and '设备断开 / Manual' or hand.quiet>0 and ('即将交还 AI  %.1f s'):format(1.25-hand.quiet)
-        or '手动中，直道回正松踏板后交还'
-    end
+    local safe,why=clearStraight()
+    local resume,caption=H.resume(hand,p,safe,dt,why)
+    if resume then start(false,true)
+    else status=caption or '手动驾驶' end
     return
   end
   if pending then
@@ -1101,9 +1135,17 @@ local function update(dt)
     if guard() or not sim.isWindowForeground or p.age>8 or p.id~=ac.getCarID(0)
       or p.kind~=sim.raceSessionType or p.layout~=ac.getTrackFullID('-') then
       release('已取消 / Cancelled')
+    elseif p.brakeWait then
+      if not visible or available(true) or car.speedMs>=.25 or car.gear<0 or car.gas>.04
+          or not (dt>=0 and dt<.25) then release('已取消 / Cancelled') return end
+      local centered=ac.getControllerSteerValue and math.abs(ac.getControllerSteerValue())<=.06
+      p.quiet=car.brake<=.04 and centered and p.quiet+dt or 0
+      status=car.brake>.04 and ('刹车 %.0f%% · %ds'):format(car.brake*100,math.ceil(8-p.age))
+        or not centered and '请回正方向盘' or '校准中'
+      if p.quiet>=.30 then pending=nil start(true) end
     elseif not sim.isInMainMenu and not sim.isPaused and sim.isLive and car.physicsAvailable then
       pending=nil
-      start(true)
+      beginDrive()
     end
     return
   end
@@ -1112,6 +1154,7 @@ local function update(dt)
 end
 function script.update(dt)
   local ok,err=pcall(update,dt)
+  pcall(Pedals.sample,history,dt,car.gas,car.brake,sim.isPaused or sim.isInMainMenu or not sim.isLive)
   if not ok then release(tostring(err)) end
   if shadow and state and input and dt>0 then
     local sampled,why=pcall(Observer.sample,shadow,state,car,sim,input,dt)
@@ -1140,13 +1183,6 @@ local function classic(dt)
       for _,id in ipairs({'key','seamless','training'}) do
         if ui.selectable(labels[id],hand.mode==id) then
           H.clear(hand) hand.mode=id status='手动  /  Manual' pcall(persist)
-        end
-      end
-    end)
-    ui.combo('踏板策略',policies[policy],function()
-      for _,id in ipairs({'self','entry','rollout','legacy'}) do
-        if ui.selectable(policies[id],policy==id) and id~=policy then
-          H.clear(hand) policy=id pcall(persist)
         end
       end
     end)
@@ -1224,9 +1260,6 @@ local function classic(dt)
   else
     ui.text(('基准 %s %s   节奏 %.3f'):format(clock(ref and ref.ms or 0),phase or '',pace or .92))
   end
-  if track and track.line then
-    ui.text(('自主走线  %d  /  规划余量 %.2f m'):format(track.line.candidates,track.line.margin))
-  end
   ui.textWrapped(policy=='self' and '后台座舱继续标定  /  暂停游戏或关闭面板退出' or '后台继续驾驶  /  暂停或关闭面板退出')
 end
 -- Responsive dashboard. Keep the old view for older CSP builds without
@@ -1284,8 +1317,18 @@ local function responsive()
     else learning='仅标定' end
   end
   local ref=M.baseline(memory)
-  local line=track and track.line
-  local vm={splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
+  local wheel
+  if hand.mode=='seamless' and prefs.page=='more' and device then
+    local ok,value=pcall(Controls.read,device)
+    if ok then wheel=value end
+  end
+  local rawAxes
+  if hand.mode=='seamless' and prefs.page=='more' and not wheel then
+    local ok,value=pcall(Controls.inspect)
+    if ok then rawAxes=value end
+  end
+  local vm={rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
+    splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
     slot=slot,goal=active and d.goal or goal,goalText=goalText,invalid=goalError,freeze=freeze,frozen=frozen,
     after=hand.finishLap,attempts=d and d.attempts or 0,valid=training and d and valid-d.validStart or valid,
     learning=learning,finishing=d and d.finishing,reset=d and d.resetWait,stopAfter=d and d.stopAfter,
@@ -1299,8 +1342,7 @@ local function responsive()
     fgFit=b and b.fg,bgFit=b and b.bg,wheelFit=b and b.ffb.n,wheelStatus=b and b.ffb.status,
     wheelLocal=b and b.wheel~=nil,wheelEstimate=b and b.ffb.estimate,
     samples=b and b.model.n,mae=b and b.model.mae,localStore=b and b.store~=nil,
-    ref=clock(ref and ref.ms or 0),pace=('%.3f'):format(pace or .92),
-    path=line and tostring(line.candidates),margin=line and ('%.2f m'):format(line.margin)}
+    ref=clock(ref and ref.ms or 0),pace=('%.3f'):format(pace or .92)}
   if loaded then vm.observe=observe end
   local out=view.draw(vm,prefs)
   editing=out.editing or false
@@ -1310,9 +1352,9 @@ local function responsive()
   end
   if not active and not pending then
     if out.mode and out.mode~=hand.mode then
+      device=nil
       H.clear(hand) hand.mode=out.mode status='手动  /  Manual' rebind=false pcall(persist)
     end
-    if out.policy and out.policy~=policy then H.clear(hand) policy=out.policy pcall(persist) end
     if out.slot then slot=out.slot pcall(persist) end
     if out.freeze~=nil then freeze=out.freeze end
     if out.rebind~=nil then rebind=out.rebind end
@@ -1344,4 +1386,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.6')
+log('Ready 0.6.7')

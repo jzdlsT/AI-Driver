@@ -59,7 +59,11 @@ ac={getSim=function() return sim end,getCar=function() return car end,SessionTyp
 ui={button=function() return true end,availableSpaceX=function() return 300 end,textColored=noop,
   checkbox=noop,text=noop,separator=noop,progressBar=noop,textWrapped=noop}
 rgbm,vec2=noop,noop
-dofile('AIDriver/AIDriver.lua')
+-- Historical controls are available only to this local mock.
+local file=assert(io.open('AIDriver/AIDriver.lua','r'))
+local source=file:read('*a')
+file:close()
+local selectPolicy=assert(load(source..'\nreturn function(name) policy=name end','@AIDriver/AIDriver.lua'))()
 assert(not controls.gas)
 sim.isOnlineRace=true
 script.windowMain()
@@ -243,7 +247,8 @@ cross(track.n,1,true,duration,true)
 car.wheelsOutside=4
 for i=1,10 do script.update(.04) end
 car.wheelsOutside=0
-cross(track.n,1,true,duration,false)
+-- Game verdict counts this lap. Recovery still excludes memory promotion.
+cross(track.n,1,true,duration,true)
 cross(track.n,1,true,duration,true)
 callbacks.jump()
 released()
@@ -257,8 +262,7 @@ print('Mocked CSP partial, valid, invalid, missing time, skipped lap and restart
 do
   callbacks.reset()
   -- This block tests the old A lap/profile store. S has no such store.
-  ui.combo=function(_,_,show) show() end
-  ui.selectable=function(label) return label:find('^A ') end
+  selectPolicy('entry')
   local db,record={},nil
   sim.rainWetness,sim.rainIntensity,sim.roadTemperature=0,0,34
   ac.getTyresName=function() return 'test' end
@@ -275,7 +279,6 @@ do
   script.update(.04)
   car.wheelsOutside=0
   cross(track.n,1,true,duration,true)
-  ui.combo,ui.selectable=nil,nil
   local saved=record.record
   assert(require('./experience').decode(saved).count==1)
   car.isLapValid=false
@@ -286,7 +289,7 @@ do
   car.wheelsOutside=4
   for i=1,10 do script.update(.04) end
   car.wheelsOutside=0
-  cross(track.n,1,true,duration,false)
+  cross(track.n,1,true,duration,true)
   assert(record.record==saved)
   local history=db['driver025:session1:'].summary
   assert(history:find('maxOut=2') and history:find('cause=invalid') and history:find('cause=recovery'))
@@ -429,7 +432,7 @@ do
   assert(calls==2)
   print('Mocked explicit restart, pit menu/cancel, missing route, launch, takeover and parked hold passed')
 end
-dofile('test_handover.lua')(car,sim,controls,callbacks,track,logs)
+dofile('test_handover.lua')(car,sim,controls,callbacks,track,logs,selectPolicy)
 -- Reuse one CSP app, journal and profile for two pilot activations.
 -- Simulate the pit join on a segment of the fixture route. This checks
 -- callbacks and sampling only, not the physics of a real pit departure.
@@ -447,7 +450,8 @@ do
     raw=raw..string.pack('<ffffi4',p.x,0,p.z,i*track.step,i)
   end
   io.load=function() return raw end
-  ui.selectable=function(s) return s=='AI 训练' or s:find('^S ') end
+  selectPolicy('self')
+  ui.selectable=function(s) return s=='AI 训练' end
   ui.checkbox=function() return false end
   for attempt=1,2 do
     local before=#logs

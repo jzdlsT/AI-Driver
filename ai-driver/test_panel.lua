@@ -36,6 +36,10 @@ ui={Font={Title=1},StyleColor={},StyleVar={},WindowFlags={ThinScrollbar=1},
     assert(font and size>=13) labels[s]=true
     draw('text',a.x,a.y,b.x-a.x,b.y-a.y,c,table.concat({size,align,font,s},'\t'))
   end,
+  drawLine=function(a,b,c,t)
+    assert(b.x>=a.x and t>0)
+    draw('line',a.x,math.min(a.y,b.y),b.x-a.x,math.abs(a.y-b.y),c,b.y>a.y and 1 or -1)
+  end,
   drawRectFilled=function(a,b,c,r) draw('rect',a.x,a.y,b.x-a.x,b.y-a.y,c,r) end,
   drawCircleFilled=function(a,r,c) draw('dot',a.x-r,a.y-r,2*r,2*r,c) end,
   invisibleButton=function(id,size)
@@ -88,17 +92,23 @@ grid()
 frame(362,516,0,'main',nil,'ready')
 assert(frame(362,516,0,'main','mode_key').mode=='key')
 assert(frame(362,516,0,'slot','slot_9').slot==9)
-assert(frame(362,516,0,'policy','policy_rollout').policy=='rollout')
+assert(not hits['##ad_policy'] and not labels['驾驶策略'])
 assert(frame(362,516,0,'main','larger').zoom==2)
 assert(frame(362,516,0,'main','freeze').freeze==true)
 assert(frame(362,516,0,'main','start').act=='toggle')
 v.active,v.inPit,v.status,v.samples,v.mae,v.localStore=true,false,'AI 驾驶中',824,.52,true
 v.speed,v.gear,v.gas,v.steer,v.last,v.best='148',3,.84,-.18,'2:08.456','2:07.093'
+local Trace=require('./pedal_trace')
+v.timed,v.history=true,Trace.new()
+for i=1,120 do
+  Trace.sample(v.history,.042,math.min(1,math.max(0,(32-i)/8,(i-78)/50)),math.max(0,math.min(.74,(i-32)/12,(75-i)/46)))
+end
 v.splits={live=true,delta=-63,rows={
   {ms=53456,delta=-120,shade='purple',done=true},{ms=65115,delta=58,shade='yellow',current=true}}}
 grid()
 frame(362,516,0,'main',nil,'run')
 assert(labels.S1 and labels.S2 and labels['-0.063'] and labels['+0.058'])
+assert(labels['第 9 / 15 圈'])
 v.splits.rows[3]={ms=32085,delta=-108,shade='green'}
 grid()
 frame(730,382,0,'main',nil,'wide')
@@ -125,7 +135,7 @@ ac={getSim=function() return game end,getCar=function() return car end,SessionTy
   trackProgressToWorldCoordinate=function(s) return {x=100*math.cos(s*math.pi*2),z=100*math.sin(s*math.pi*2)} end,
   getTrackAISplineSides=function() return {x=6,y=6} end,overrideCarControls=function() return {} end,
   storage=function(layout,key)
-    if layout.mode then layout.mode='training' layout.goal=15 layout.finishLap=true end
+    if layout.mode then layout.pilot043='rollout' layout.mode='training' layout.goal=15 layout.finishLap=true end
     saved[key]=saved[key] or layout
     return saved[key]
   end}
@@ -169,3 +179,48 @@ interact('manual')
 interact()
 assert(labels['手动驾驶'] and labels['接管方式'])
 print('Invalid input, unlimited laps, key mode and manual handover passed')
+
+local axes={[0]=.5,[2]=0,[5]=0}
+ac.INIConfig={controlsConfig=function() return {get=function(_,s,k)
+  if k=='INPUT_METHOD' then return 'WHEEL' end
+  if s=='CONTROLLERS' then return 'Wheel' end
+  if k=='JOY' then return 0 end
+  return ({STEER=0,THROTTLE=2,BRAKES=5})[s]
+end} end}
+ac.getJoystickCount=function() return 2 end
+ac.getJoystickName=function(i) return i==1 and 'Wheel' or 'Other' end
+ac.getJoystickInstanceGUID=function(i) return i==1 and 'fixture' or 'other' end
+ac.getControllerSteerValue=function() return 0 end
+ac.getJoystickAxisValue=function(i,k) assert(i==1) return axes[k] end
+interact('mode_seamless')
+interact('more')
+interact()
+assert(labels['方向原始值'] and labels['0.500'] and labels['0.000'])
+interact('more')
+car.brake=1
+interact('start')
+script.update(.05)
+interact()
+assert(labels['取消启动'])
+car.gas=.1
+script.update(.05)
+interact()
+assert(labels['开启 AI 驾驶'])
+car.gas=0
+interact('start')
+for i=1,81 do script.update(.1) end
+interact()
+assert(labels['开启 AI 驾驶'])
+interact('start')
+for i=1,10 do script.update(.05) end
+car.brake=0
+for i=1,5 do script.update(.05) end
+interact()
+assert(labels['取消启动'])
+script.update(.05)
+interact()
+assert(labels['手动接管'],table.concat(logs,' '):sub(-350))
+interact('more')
+interact()
+assert(labels['实体方向轴'] and labels['游戏方向盘'])
+print('PASS seamless stationary brake hold, cancellation, timeout, device remap and neutral arm')

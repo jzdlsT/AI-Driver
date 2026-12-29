@@ -241,6 +241,7 @@ function P.cross(m,remaining,partial)
   end
   m.decel,m.last,m.index=nil,nil,nil
   local lastPedal=-3
+  local accepted={}
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
   for i=0,m.n-1 do
     local c=m.cells[i]
@@ -283,6 +284,7 @@ function P.cross(m,remaining,partial)
           c.previous,c.base=c.base,c.value
           c.visits,c.stalled=c.visits+1,false
           better=better+1
+          accepted[better]=tostring(i)
           reset(c)
         elseif acted and gain<-.008 or c.tries>=1 then
           if acted then c.bad=min(c.bad or c.value,c.value) end
@@ -324,7 +326,7 @@ function P.cross(m,remaining,partial)
     m.searching=false
     nextCount=0
   end
-  m.log(('practice asked=%d observed=%d faster=%d blocked=%d pending=%d binding=%d support=%.2f'):format(
-    asked,observed,better,blocked,nextCount,binding,m.support or .5))
+  m.log(('practice asked=%d observed=%d faster=%d blocked=%d pending=%d binding=%d support=%.2f accepted=%s'):format(
+    asked,observed,better,blocked,nextCount,binding,m.support or .5,better>0 and table.concat(accepted,',') or '-'))
 end
 return P

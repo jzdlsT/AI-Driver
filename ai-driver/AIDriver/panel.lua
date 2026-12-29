@@ -66,24 +66,7 @@ function P.layout(width,height,zoom)
 end
 
 local modes={{'key','按键切换'},{'seamless','无感交接'},{'training','AI 训练'}}
-local options={{'self','S   自主标定'},{'entry','A   动态入弯'},{'rollout','B   轨迹推演'},{'legacy','P1   速度对照'}}
-local policyNames={self='S   自主标定',entry='A   动态入弯',rollout='B   轨迹推演',legacy='P1   速度对照'}
-local function pedals(v,x,y,w,h,f)
-  local function row(i,title,value,s,c,center)
-    local a,b=x+w*.16,w*.61
-    local rowY=y+i*h
-    text(x,rowY,w*.15,h,title,f-1,dim)
-    box(a,rowY+h*.4,b,h*.20,track,3)
-    if center then
-      box(a+b*.5+min(0,value)*b*.5,rowY+h*.4,abs(value)*b*.5,h*.2,c,2)
-      box(a+b*.5-1,rowY+h*.29,2,h*.42,light)
-    else box(a,rowY+h*.4,value*b,h*.2,c,3) end
-    text(x+w*.78,rowY,w*.22,h,s,f,light,1,number)
-  end
-  row(0,'油门',clamp(v.gas,0,1),('%.0f%%'):format(100*v.gas),mint)
-  row(1,'刹车',clamp(v.brake,0,1),('%.0f%%'):format(100*v.brake),red)
-  row(2,'方向',clamp(v.steer,-1,1),('%+.2f'):format(v.steer),blue,true)
-end
+local Trace=require('./pedal_trace')
 local function readouts(v,x,y,w,r,f)
   local function meter(i,name,value,color)
     local cw=(w-14)/3
@@ -93,6 +76,31 @@ local function readouts(v,x,y,w,r,f)
   meter(0,'油门',('%.0f%%'):format(v.gas*100),mint)
   meter(1,'刹车',('%.0f%%'):format(v.brake*100),red)
   meter(2,'方向',('%+.2f'):format(v.steer),blue)
+end
+local function pedals(v,x,y,w,h,f)
+  -- Actual game inputs, shared 0..100% scale. Right edge is now.
+  local title=math.min(1.45*f,h*.29)
+  readouts(v,x,y,w,title,f)
+  local top,bottom=y+title+4,y+h-4
+  if bottom-top<14 then return end
+  box(x,top-2,w,bottom-top+4,card,4)
+  x,w=x+3,w-6
+  for k=1,4 do box(x+w*k/5,top,1,bottom-top,track) end
+  for k=0,2 do box(x,top+(bottom-top)*k/2,w,1,edge) end
+  local pg,pb
+  local function point(u,g,b)
+    local px=x+w*u
+    local gv,bv=vec2(px,bottom-(bottom-top)*g),vec2(px,bottom-(bottom-top)*b)
+    if pg then
+      ui.drawLine(pb,bv,red,2.3)
+      ui.drawLine(pg,gv,mint,2.3)
+    end
+    pg,pb=gv,bv
+  end
+  Trace.each(v.history,point)
+  point(1,clamp(v.gas,0,1),clamp(v.brake,0,1))
+  ui.drawCircleFilled(pg,2.9,mint,12)
+  ui.drawCircleFilled(pb,2.9,red,12)
 end
 local function timing(v,x,y,w,h,f)
   for i=0,1 do
@@ -164,7 +172,7 @@ local function diff(ms)
   return ('%+.3f'):format(ms/1000)
 end
 local function splits(a,x,y,w,f)
-  local h=f*1.5
+  local h=f*1.41
   local title=a.invalid and '本圈无效' or a.live and '实时差 · 对最快圈' or '上圈差 · 对最快圈'
   local delta=not a.invalid and a.delta
   label(x,y,w,h,title,diff(delta),f-1,delta and (delta<0 and colors.green or colors.yellow) or dim)
@@ -221,29 +229,17 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
     end
   end
-  if p.page=='policy' or p.page=='slot' then
-    if p.page=='policy' then
-      section('驾驶策略','S 为默认')
-      for _,pair in ipairs(options) do
-        local id=pair[1]
-        if button('policy_'..id,x,y,w,r,pair[2],f,v.policy==id and mint or card,v.policy==id and navy or light) then
-          out.policy=id out.page='main'
-        end
-        y=y+r+gap
+  if p.page=='slot' then
+    section('调校存档','独立保存')
+    local cw=(w-gap*2)/3
+    for i=1,9 do
+      if button('slot_'..i,x+(i-1)%3*(cw+gap),y,cw,r,tostring(i),f+2,
+          v.slot==i and mint or card,v.slot==i and navy or light) then
+        out.slot=i out.page='main'
       end
-      text(x,y,w,r,'A、B 和 P1 保留作对照',f-2,dim) y=y+r
-    else
-      section('调校存档','独立保存')
-      local cw=(w-gap*2)/3
-      for i=1,9 do
-        if button('slot_'..i,x+(i-1)%3*(cw+gap),y,cw,r,tostring(i),f+2,
-            v.slot==i and mint or card,v.slot==i and navy or light) then
-          out.slot=i out.page='main'
-        end
-        if i%3==0 then y=y+r+gap end
-      end
-      text(x,y,w,r,'更换车辆调校时可切换存档',f-2,dim) y=y+r
+      if i%3==0 then y=y+r+gap end
     end
+    text(x,y,w,r,'更换车辆调校时可切换存档',f-2,dim) y=y+r
   elseif p.page=='more' then
     stopNow()
     section('驾驶选项',v.binding and '切换键  '..v.binding)
@@ -263,15 +259,31 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     thin(x,y,w)
     y=y+gap
     if v.splits then
-      section('游戏赛段','下划线 · 当前段')
+      section(v.splits.custom and '赛事图参考段' or '游戏赛段','下划线 · 当前段')
       y=splits(v.splits,x,y,w,f)
       row('紫色','本次驾驶最快段')
       row('绿色 / 黄色','快于 / 未快于参考段')
       row('参考段','最快完整圈的同一段')
-      row('未完成段','保留上圈成绩')
+      row('当前段','实时计时与同位置差')
+      row('未到达段','保留上圈成绩')
       row('差值单位','秒 · 负值领先')
     end
-    section('详细数据',policyNames[v.policy])
+    if v.mode=='seamless' then
+      section('无感交接','仅监测 · 无跟转力')
+      row('游戏方向盘',v.wheelAngle and ('%+.1f°'):format(v.wheelAngle) or '—')
+      local axis=v.wheel
+      if axis then
+        row('实体方向轴',('%+.1f%%'):format(100*axis.signed))
+        row('油门 / 刹车轴',('%.1f%% / %.1f%%'):format(axis.gas*100,axis.brake*100))
+      else
+        local raw=v.rawAxes or {}
+        local function show(x) return x and ('%.3f'):format(x) or '不可读' end
+        row('方向原始值',show(raw.turn))
+        row('油门原始值',show(raw.gas))
+        row('刹车原始值',show(raw.brake))
+      end
+    end
+    section('详细数据','踏板曲线 · 5 秒')
     text(x,y,w,r,v.status,f-1,v.active and mint or alert)
     y=y+r
     text(x,y,w,r,v.assists,f-1,light)
@@ -279,7 +291,6 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     row('线路偏差',('%+.2f m'):format(v.error))
     row('滑移指标',('%.2f'):format(v.slip))
     if v.limit then row('当前控制',v.limit) end
-    if v.policy=='legacy' then row('预判速度',v.target..' km/h') end
     if v.policy=='self' then
       row('调校存档',tostring(v.slot))
       if v.samples then
@@ -299,7 +310,6 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       row('基准圈',v.ref)
       row('规划倍率',v.pace)
     end
-    if v.path then row('路线候选',v.path) row('规划余量',v.margin) end
     if v.shadow then text(x,y,w,r,v.shadow,f-2,dim) y=y+r end
     thin(x,y,w)
     text(x,y,w,r,'暂停游戏或关闭面板将退出驾驶',f-2,alert)
@@ -315,44 +325,43 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         on and ink(24,66,68) or card,on and mint or dim) then out.mode=pair[1] end
     end
     y=y+r+gap
-    pick('policy','驾驶策略',v.policy=='self' and 'S  自主标定 · 工程' or policyNames[v.policy])
-    if v.policy=='self' then pick('slot','调校存档',('%02d'):format(v.slot)) end
+    pick('slot','调校存档',('%02d'):format(v.slot))
     thin(x,y,w) y=y+gap
     if v.training then
       input(v,out,x,y,w,r+4,f)
       y=y+r+4
-      if v.policy~='legacy' then switch('freeze','冻结学习',v.freeze) end
+      switch('freeze','冻结学习',v.freeze)
       switch('after','接管时跑完本圈',v.after)
     elseif not wide then
       y=y+gap
       timing(v,x,y,w,3.7*f,f) y=y+3.7*f+gap
-      pedals(v,x,y,w,1.9*f,f) y=y+5.7*f
+      pedals(v,x,y,w,5.55*f,f) y=y+5.7*f
     end
   else
+    local title='有效圈  '..tostring(v.valid)
+    local caption=v.learning
     if v.training then
-      local title=v.pending and '等待启动' or '训练进度'
-      local total=v.goal>0 and tostring(v.goal) or '不限'
-      text(x,y,w*.48,r,title,f,dim)
-      text(x+w*.48,y,w*.52,r,('%d / %s'):format(v.attempts,total),f+5,light,1,bold)
-      y=y+r+2
-      if v.goal>0 then
-        box(x,y,w,6,track,3)
-        box(x,y,w*clamp(v.attempts/v.goal,0,1),6,mint,3)
-        y=y+10
-      end
+      local done=v.finishing or v.goal>0 and v.attempts>=v.goal
+      local total=v.goal>0 and (' / '..v.goal) or ''
+      title=v.pending and '等待启动' or done and ('已完成 '..v.attempts..' 圈')
+        or not v.timed and '出场圈' or ('第 '..(v.attempts+1)..total..' 圈')
+      caption='有效 '..v.valid..' · '..caption
     end
-    label(x,y,w,r,'有效圈  '..tostring(v.valid),v.learning,f-1,v.frozen and alert or mint)
-    y=y+r+2
-    local compact=not wide and avail<(v.splits and 20 or 14.4)*f
-    if compact then
-      readouts(v,x,y,w,r,f)
-      y=y+r+gap
+    label(x,y,w,1.6*f,title,caption,f-1,v.frozen and alert or mint)
+    y=y+1.6*f
+    if v.training and v.goal>0 then
+      box(x,y,w,3,track,2)
+      box(x,y,w*clamp(v.attempts/v.goal,0,1),3,mint,2)
+      y=y+7
     end
-    timing(v,x,y,w,3.65*f,f)
-    y=y+3.65*f+gap
+    local th=3*f
+    timing(v,x,y,w,th,f)
+    y=y+th+3
     if v.splits then y=splits(v.splits,x,y,w,f) end
-    if not wide and not compact then
-      pedals(v,x,y,w,1.85*f,f) y=y+5.55*f+gap
+    if not wide then
+      local ph=clamp(avail-y-5,4.3*f,8*f)
+      pedals(v,x,y,w,ph,f)
+      y=y+ph
     end
     if wide then
       if v.samples then
@@ -361,7 +370,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       elseif v.policy~='self' then row('基准圈',v.ref) end
       stopNow()
       if not v.pending then
-        label(x,y,w,r,policyNames[v.policy],v.mode=='key' and '切换键  '..v.binding or v.training and 'AI 训练' or '无感交接',f-2)
+        label(x,y,w,r,'驾驶方式',v.mode=='key' and '切换键  '..v.binding or v.training and 'AI 训练' or '无感交接',f-2)
         y=y+r
       end
     end
@@ -411,7 +420,7 @@ function P.draw(v,prefs)
     if r<f*1.23 then
       readouts(v,x,y,w,remaining,f)
     else
-      pedals(v,x,y,w,r,f) y=y+r*3+6
+      pedals(v,x,y,w,r*3,f) y=y+r*3+6
       if origin.y+height-y>=f*3.9 then
         if not v.active and not v.pending then timing(v,x,y,w,3.65*f,f)
         else

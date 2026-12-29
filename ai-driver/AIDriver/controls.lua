@@ -27,22 +27,55 @@ local function raw(a)
   local v=ac.getJoystickAxisValue(a.id,a.axis)
   if type(v)=='number' and v>=-1.01 and v<=1.01 then return v end
 end
+-- CSP's DirectInput enumeration can differ from the launcher's JOY index.
+-- Remap only an unambiguous name. Never substitute a different device.
+local function resolve(cfg,id)
+  if not ac.getJoystickCount then return id end
+  local name=cfg:get('CONTROLLERS','CON'..id,'')
+  if not name or name=='' then return id end
+  name=name:lower()
+  if id<ac.getJoystickCount() and (ac.getJoystickName(id) or ''):lower()==name then return id end
+  local found
+  for i=0,ac.getJoystickCount()-1 do
+    if (ac.getJoystickName(i) or ''):lower()==name then
+      if found then return nil end
+      found=i
+    end
+  end
+  return found
+end
+-- Diagnostic only. Raw values are not neutral offsets or force commands.
+function C.inspect()
+  local cfg=ac.INIConfig.controlsConfig()
+  local function axis(section)
+    local id=cfg:get(section,'JOY',-1)
+    local k=cfg:get(section,'AXLE',-1)
+    if id<0 or k<0 or k>7 then return nil end
+    id=resolve(cfg,id)
+    if not id then return nil end
+    return raw({id=id,axis=k,guid=ac.getJoystickInstanceGUID(id)})
+  end
+  return {turn=axis('STEER'),gas=axis('THROTTLE'),brake=axis('BRAKES')}
+end
 -- Calibrate only at deliberate activation with centered wheel and idle pedals.
 -- Device-space deltas avoid confusing virtual commands with human inputs.
 function C.calibrate(car)
-  if not ac.INIConfig or not ac.INIConfig.controlsConfig or not ac.getControllerSteerValue then return end
+  if not ac.INIConfig or not ac.INIConfig.controlsConfig or not ac.getControllerSteerValue then return nil,'缺少轴接口' end
   local cfg=ac.INIConfig.controlsConfig()
-  if cfg:get('HEADER','INPUT_METHOD','')~='WHEEL' or math.abs(ac.getControllerSteerValue())>.06
-    or car.gas>.04 or car.brake>.04 then return end
+  if cfg:get('HEADER','INPUT_METHOD','')~='WHEEL' then return nil,'请选方向盘模式' end
+  if math.abs(ac.getControllerSteerValue())>.06 then return nil,'请回正方向盘' end
+  if car.gas>.04 or car.brake>.04 then return nil,'请松开踏板' end
   local device={}
   for k,section in pairs({gas='THROTTLE',brake='BRAKES',turn='STEER'}) do
     local id=cfg:get(section,'JOY',-1)
     local axis=cfg:get(section,'AXLE',-1)
-    if id<0 or axis<0 or axis>7 then return end
+    if id<0 or axis<0 or axis>7 then return nil,section..' 未绑定' end
+    id=resolve(cfg,id)
+    if not id then return nil,section..' 设备不匹配' end
     local a={id=id,axis=axis,guid=ac.getJoystickInstanceGUID(id)}
-    if not a.guid or a.guid=='' then return end
+    if not a.guid or a.guid=='' then return nil,section..' 未连接' end
     a.base=raw(a)
-    if not a.base then return end
+    if not a.base then return nil,section..' 轴不可读' end
     device[k]=a
   end
   return device
@@ -56,6 +89,7 @@ function C.read(device)
     local scale=k=='turn' and (math.abs(a.base-.5)<.1 and .5 or 1)
       or (a.base<-.8 and 2 or 1)
     p[k]=math.abs(v-a.base)/scale
+    if k=='turn' then p.signed=(v-a.base)/scale end
   end
   return p
 end
