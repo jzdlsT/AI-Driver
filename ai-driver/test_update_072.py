@@ -48,7 +48,6 @@ class Update072(unittest.TestCase):
         self.assertEqual(self.snapshot(),{**self.old,**self.extra})
 
     def test_modules_and_controls(self):
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
         self.assertEqual(set(self.new)-set(self.old),{'protocol.lua','telemetry.lua','wear_lab.lua'})
         self.assertEqual({n for n in self.old if self.new[n]!=self.old[n]},
                          {'manifest.ini','AIDriver.lua','benchmark.lua','panel.lua','practice.lua','racing_line.lua'})

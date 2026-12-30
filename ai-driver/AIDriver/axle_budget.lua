@@ -6,6 +6,9 @@ local abs,min,max,sqrt=math.abs,math.min,math.max,math.sqrt
 local function clip(v,a,b) return min(b,max(a,v)) end
 local function finite(n) return type(n)=='number' and abs(n)<math.huge end
 function M.clear(a)
+  a.forecast,a.nextFront,a.nextRear,a.nextDrive,a.nextStop,a.futureU=nil,nil,nil,nil,nil,nil
+  a.feedGas,a.feedBrake,a.predictedSpeed,a.priorSteer=nil,nil,nil,nil
+  a.recentPeak,a.rebound,a.peakAge=nil,nil,nil
   a.requestGas,a.requestBrake,a.audit=nil,nil,nil
   a.first,a.last,a.gear,a.brakeError=nil,nil,nil,nil
   a.transfer,a.conf,a.surge,a.ax,a.drop=0,0,0,0,0
@@ -91,6 +94,76 @@ function M.split(a,cfg,u,drive,braking,ffb)
   local stop=braking+a.brakeWeight*min(0,decel-neutral)*.36
   a.front,a.rear,a.delta,a.soft=front,rear,delta,soft
   return clip(thrust,0,1),clip(stop,0,1)
+end
+
+-- Predict the response to the current pedal position over a short
+-- actuator interval. Same indicated speed / commands as the response model.
+-- The measured transfer lags turn-in and throttle pickup by one or more
+-- windows. Project only the supported fraction of that change.
+function M.preview(a,d,cfg,v,u,dt)
+  a.forecast,a.nextFront,a.nextRear,a.nextDrive,a.nextStop,a.futureU=nil,nil,nil,nil,nil,nil
+  a.feedGas,a.feedBrake,a.predictedSpeed=nil,nil,nil
+  local steer=abs(d.steer or 0)
+  local old=a.priorSteer
+  a.priorSteer=steer
+  if a.conf==0 or not old or dt<=0 or dt>.12 or v<7 or d.locked or d.urgent or d.shift
+      or d.mixed or d.dirty or d.wheelShock or d.merging or d.finishing then return end
+  local pressure=d.brake>0
+  local trust=pressure and d.trustBrake or d.trustGas
+  if not trust or trust<=0 then return end
+  local uncertainty=pressure and d.brakeSD or d.driveSD
+  local base=pressure and d.stopping or d.thrust
+  local support=a.conf*trust/(1+(uncertainty or 0)/max(1,base))
+  local drag=.18+.00038*v*v
+  local coast=d.overrun or drag
+  local accel=d.gas*(d.thrust-drag)-(1-d.gas)*coast-d.brake*d.stopping
+  local horizon=.18
+  local ax=a.ax+support*(accel-a.ax)
+  local speed=max(0,v+horizon*(a.ax+ax)*.5)
+  -- At constant wheel angle lateral demand scales with velocity squared.
+  -- Limit steering extrapolation to the evidence from the last interval.
+  local trend=clip((steer-old)*horizon/dt/max(.03,steer),-.25,.25)
+  local lateral=u*(speed/v)^2*(1+trend*support)
+  local delta=clip(-ax/9.81*.45/(cfg.wheelbase or 2.65),-.30,.30)
+  local front=margin((1+2*delta)*(1-(a.soft or 0)*.25),lateral)
+  local rear=margin(1-2*delta,lateral)
+  local bias=clip(.5+delta*.65,.30,.70)
+  a.nextFront,a.nextRear,a.futureU=front,rear,lateral
+  a.nextDrive=cfg.drive=='FWD' and front or cfg.drive=='RWD' and rear or (front+rear)*.5
+  a.nextStop=min(front/(2*bias),rear/(2*(1-bias)))
+  a.forecast,a.predictedSpeed=support,speed
+end
+
+-- Apply only to a rising partial throttle while lateral demand increases.
+-- If grip is recovering, release the damping. No throttle floor or delayed lift.
+function M.pickup(a,request,now,u,dt)
+  -- Require a real dip in applied throttle first. Isolated normal exits
+  -- and the first opening should not pay for hypothetical oscillations.
+  local peak=a.recentPeak or now
+  a.peakAge=(a.peakAge or 0)+dt
+  a.rebound=max(0,(a.rebound or 0)-dt)
+  if peak-now>.08 and a.peakAge<=.28 then
+    a.rebound=.24
+    peak=now
+  end
+  if now>=peak or a.peakAge>.28 then a.recentPeak,a.peakAge=now,0 end
+  if not a.forecast or request<=now or request>=.995 or a.futureU<=u or a.rebound<=0 then return request end
+  local pressure=clip(a.futureU-a.nextDrive,0,1)
+  local risk=pressure*clip((a.futureU-u)/.18,0,1)*a.forecast
+  local adjusted=request-(request-now)*risk*.55
+  a.feedGas=request-adjusted
+  return adjusted
+end
+-- Trail off only if indicated deceleration already exceeds the remaining
+-- demand beyond speed quantisation. Avoid double-counting prior relief.
+function M.trail(a,force,need,measured,u,stopping)
+  if not a.forecast or not measured or a.futureU<=u or u<=.2 or force<=0 then return force end
+  local surplus=measured-need-.28/.30
+  local pressure=force-a.nextStop*stopping
+  if surplus<=0 or pressure<=0 then return force end
+  local trim=min(pressure,surplus)*a.forecast*clip((a.futureU-u)/.18,0,1)
+  a.feedBrake=trim/stopping
+  return force-trim
 end
 
 -- Trim only when measured deceleration exceeds the remaining demand

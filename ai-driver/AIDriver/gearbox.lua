@@ -1,5 +1,6 @@
 -- Sequential requests for a manual gearbox. No simulator dependencies.
 local G={}
+local Response=require('./response')
 local Actions=require('./trial_actions')
 local Local=require('./local_policy')
 -- Learn from observed response, never assume an earlier request is better.
@@ -50,7 +51,28 @@ local function feedback(d,c,dt)
   box.power[c.gear*100+key]=r
 end
 
+-- Compare net speed gain at the same indicated speed. Charge the full
+-- observed interruption, and require support in BOTH gears. Do not delay
+-- limiter protection when the inferred advantage is uncertain.
+function G.advantage(d,c)
+  local t=d.t
+  local m=t and t.dash and t.dash.model
+  if not m or not d.thrust or t.policy~='self' or d.probe or d.shift or d.engaging or d.shiftFault or d.gap or d.mixed
+      or d.recovery or d.finishing or d.pit or d.dirty or c.assisted or c.override or c.gas<.95
+      or c.brake>.01 or c.spin>.045 or not c.count or c.gear>=c.count or c.v<7 or abs(d.steer or 0)>.06 then return end
+  local kmh=math.floor(c.v*3.6+.5)
+  if not c.nextKmh or c.nextKmh<=kmh or kmh/c.nextKmh<.54 then return end
+  local cfg=t.vehicle
+  local gain,noise=Response.contrast(m,kmh,c.gear,c.gear+1,d.steer or 0,cfg.thrust)
+  if not gain or gain<=noise then return end
+  local interruption=d.shiftCost or .22
+  local window=min(1.4,(d.preview or 0)/max(1,c.v))
+  if window<=interruption then return end
+  return (gain-noise)*(window-interruption)-max(0,d.thrust)*interruption
+end
+
 function G.step(d,c,dt)
+  d.shiftAdvantage,d.paidShift=nil,nil
   local g,r=c.gear,c.rpm
   local clutch=1
   if not c.auto then feedback(d,c,dt) end
@@ -75,7 +97,7 @@ function G.step(d,c,dt)
     s.age=s.age+dt
     if g==s.target or (g>0 and g~=s.from) then
       if g==s.target and s.target>s.from then
-        d.engaging={gear=g,age=0,matched=0,prior=s.rev}
+        d.engaging={gear=g,age=0,matched=0,prior=s.rev,delay=s.age}
       end
       d.shift,d.cooldown,d.missed,d.blocked=nil,.20,0,nil
       return 0,clutch
@@ -103,7 +125,18 @@ function G.step(d,c,dt)
     local aligned=expected and math.abs(expected-ratio)<.065
       or not expected and e.prior and ratio<e.prior-.045
     e.matched=aligned and e.matched+min(.04,dt) or 0
-    if e.matched>=.05 or e.age>.65 then d.engaging=nil end
+    if e.matched>=.05 or e.age>.65 then
+      -- The indicated gear can lead clutch engagement. Only use a
+      -- confirmed ratio and exclude the confirmation dwell itself.
+      if e.matched>=.05 and e.delay and d.t and d.t.policy=='self' and not d.t.freeze
+          and not d.gap and not d.mixed and not d.pit and not d.finishing and not d.recovery then
+        local cost=e.delay+e.age-e.matched
+        if cost>.02 and cost<.6 then
+          d.shiftCost=d.shiftCost and .75*d.shiftCost+.25*cost or cost
+        end
+      end
+      d.engaging=nil
+    end
   else d.engaging=nil end
   d.cooldown=math.max(0,(d.cooldown or 0)-dt)
   if d.blocked and d.blocked~=g then d.blocked,d.missed=nil,0 end
@@ -124,6 +157,11 @@ function G.step(d,c,dt)
   local learned=Local.gear(d,c)
   if learned and learned.kind=='up' then up=learned.threshold end
   if d.probe and not d.engaging then up=Actions.up(d.probe,d,c,up) end
+  local paid=false
+  if not learned and not d.probe and r<up*c.limiter and c.count then
+    d.shiftAdvantage=G.advantage(d,c)
+    paid=d.shiftAdvantage and d.shiftAdvantage>0
+  end
   local fall=c.brake>.06 and .73 or .54
   local rotate=d.probe and d.probe.kind=='rotate' and d.probe.gear==g and d.probe
     or learned and learned.kind=='rotate' and learned
@@ -133,7 +171,7 @@ function G.step(d,c,dt)
   if rotate and c.brake>.06 and abs(d.steer or 0)>.025 and abs(d.beta or 0)<.045 then
     threshold=min(.82,fall+rotate.step)
   end
-  if not d.engaging and g<(c.count or 1) and r>=up*c.limiter and c.gas>.22 and c.brake<.02
+  if not d.engaging and g<(c.count or 1) and (paid or r>=up*c.limiter) and c.gas>.22 and c.brake<.02
     and c.spin<.12 and c.v>4 then dir=1
   elseif g>1 and r<c.limiter*threshold then
     local lower=c.lowerKmh
@@ -141,6 +179,7 @@ function G.step(d,c,dt)
     local safe=lower and lower>0 and c.v*3.6<safeRatio*lower
     if safe or ((not lower or lower<=0) and r<.40*c.limiter and c.v<6) then dir=-1 end
   end
+  if dir>0 and paid then d.paidShift=true end
   if dir<0 and (Actions.hold(d.probe,c) or
     learned and learned.kind=='down' and r>=.34*c.limiter and c.v>=6) then dir=0 end
   if dir<0 and rotate and rotate==d.probe and r>=c.limiter*fall then rotate.used=true end

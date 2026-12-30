@@ -1,4 +1,4 @@
--- Standalone CSP application. No input hooks, simulated keys, physics edits or built-in AI.
+-- Offline single-car CSP application. Optional wear fixture is isolated from driving.
 local D=require('./driver')
 local LapClock=require('./lap_clock')
 local Sectors=require('./sectors')
@@ -32,6 +32,7 @@ local Bench=require('./benchmark')
 local Protocol,W,T=require('./protocol'),require('./wear_lab'),require('./telemetry')
 local recorder,choice,lockWear=nil,1,false
 local bench,benchDB=nil,Bench.open(ac.storage)
+local past,pastIndex=Bench.history(benchDB),1
 local function learningStorage(layout,k)
   if bench then return layout end
   return ac.storage(layout,k)
@@ -275,6 +276,10 @@ local function restoreMode(reason)
   hand.mode,hand.finishLap,freeze,goal=b.mode,b.after,b.freeze,b.goal
   local ok=pcall(Bench.close,b,reason)
   if not ok then ac.log('ADBench close failed') end
+  if b.log then
+    past,pastIndex=Bench.history(benchDB),1
+    best,last,valid,sectors,history=0,0,0,nil,Pedals.new()
+  end
 end
 local function release(reason)
   H.clear(hand)
@@ -622,7 +627,7 @@ local function runBenchmark(index,lock)
   if (spec.paired or spec.id=='A') and (car.lapCount or 0)>0 then status='请重开练习' return end
   bench=Bench.new()
   bench.spec,bench.wear=spec,wear
-  bench.history=Bench.view(nil,benchDB)
+  pastIndex=1
   bench.mode,bench.after,bench.freeze,bench.goal=hand.mode,hand.finishLap,freeze,goal
   hand.mode,freeze,goal='training',spec.fixed or false,spec.laps
   local ok,err=pcall(start,true)
@@ -651,6 +656,7 @@ local function requestDrive()
 end
 
 local function transmit(d,c,dt)
+  d.shiftAdvantage,d.paidShift=nil,nil
   if car.autoShift or d.gearRequest and d.gearRequest~=0 then
     input.clutch=1
     return
@@ -659,7 +665,7 @@ local function transmit(d,c,dt)
   local dir,clutch=G.step(d,{s=c.s,gear=car.gear,rpm=car.rpm,limiter=car.rpmLimiter,count=car.gearCount,
     adaptiveLaunch=policy=='self',autoClutch=car.autoClutch,hPattern=car.hShifter,gas=d.gas,brake=d.brake,v=c.v,spin=c.spin,
     rearLock=c.rearLock,lockSlip=c.lockSlip,actualGas=c.actualGas,lat=math.abs(c.lat),assisted=c.assisted,
-    currentKmh=d.gears[car.gear],lowerKmh=d.gears[car.gear-1],override=c.override or (d.recovery and car.gear<=1)},dt)
+    currentKmh=d.gears[car.gear],nextKmh=d.gears[car.gear+1],lowerKmh=d.gears[car.gear-1],override=c.override or (d.recovery and car.gear<=1)},dt)
   if before and not d.shift and car.gear==before.target then
     ac.log(('AD51 accepted t=%.3f gear=%d rpm=%.0f kmh=%.1f clutchCmd=%.2f elapsed=%.3f'):format(
       d.time,car.gear,car.rpm,c.v*3.6,clutch,before.age))
@@ -811,7 +817,10 @@ local function tick(dt)
       d.finishing,d.dirty=true,true
       event('wear condition lost, stopping')
     end
-    if dt>.2 then bench.gapThis=true end
+    local stamp=car.timestamp
+    local span=stamp and bench.lastStamp and stamp-bench.lastStamp
+    if dt>.2 or span and (span<0 or span>200) then bench.gapThis=true end
+    bench.lastStamp=stamp
     if d.error and not d.pit and not d.recovery and dt<=.2 then
       bench.errTime=(bench.errTime or 0)+dt
       bench.errSum=(bench.errSum or 0)+dt*math.abs(d.error)
@@ -1122,6 +1131,7 @@ local function tick(dt)
   input.gas=d.gas
   input.brake=d.brake
   transmit(d,c,dt)
+  if bench then Bench.response(bench,d,dt) end
   if d.resumeTime then
     d.resumeTime=d.resumeTime+dt
     local alpha=math.min(1,d.resumeTime/.35)
@@ -1575,7 +1585,7 @@ local function responsive()
     wearLabel=label,canLock=allowed,lockWear=lockWear,archiveLabel=T.label(recorder),manualLog=manualLog,
     grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
     axles=d and d.axles,benchmark=bench and Bench.view(bench,nil),
-    previousTest=bench and bench.history or (not bench and Bench.view(nil,benchDB) or nil),
+    previousTest=past[pastIndex],recent=past,recentIndex=pastIndex,choices=Protocol.labels,
     testBlock=not active and not pending and testBlock() or nil,
     testVersion=Bench.version,carName=ac.getCarID(0),layoutName=ac.getTrackFullID('-'),testing=bench~=nil,canTest=benchDB~=nil,
     rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
@@ -1597,6 +1607,7 @@ local function responsive()
   if loaded then vm.observe=observe end
   local out=view.draw(vm,prefs)
   editing=out.editing or false
+  if out.recentIndex and past[out.recentIndex] then pastIndex=out.recentIndex end
   if out.zoom then
     prefs.zoom=out.zoom
     if zoomStore then pcall(function() zoomStore.zoom=out.zoom end) end
@@ -1619,7 +1630,10 @@ local function responsive()
   if out.after~=nil then hand.finishLap=out.after pcall(persist) end
   if out.rescue~=nil then rescueEnabled=out.rescue end
   if not active and not pending then
-    if out.choice then choice=out.choice end
+    if out.choice and Protocol.modes[out.choice] then
+      choice=out.choice
+      if status=='需同条件 A 组' or status=='请重开练习' then status='手动驾驶' end
+    end
     if out.lockWear~=nil then lockWear=out.lockWear end
     if out.manualLog then
       if manualLog then T.close(recorder,'manual stop')
@@ -1652,4 +1666,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.7.2')
+log('Ready 0.7.3')

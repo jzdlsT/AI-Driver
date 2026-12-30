@@ -31,6 +31,11 @@ for i=0,n-1 do
 end
 gt,manual,trainingHz,trainingSteer=true,true,30,.483
 trainingVariant='wide-lock'
+if learningFixture then
+  if learningFixture.circuit then learningFixture.circuit() end
+  trainingHz=learningFixture.hz or trainingHz
+  trainingMu=learningFixture.mu or trainingMu
+end
 local function test(freeze)
   local first,saved,frames,scores,faults=true,{},0,0,0
   runs=suite and (tonumber(arg[6]) or 11) or freeze and 3 or 15

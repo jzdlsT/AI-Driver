@@ -191,6 +191,9 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
     if d.axles and d.committed and strong and not d.urgent and not d.locked and not c.assisted
         and not c.disconnected and spare>0 and not d.probe and (d.decelGap or 0)==0 then
       local released=Budget.release(d.axles,force,total,d.measured,d.utilization)
+      if released==force and d.brake>0 and not d.shift and not d.wheelShock then
+        released=Budget.trail(d.axles,force,total,d.measured,d.utilization,d.stopping)
+      end
       if released<force and d.tyres then d.tyres.trimmed=d.tyres.trimmed+1 end
       if released<force and released>1 then d.trimFrom=force/d.stopping end
       force=released
@@ -383,6 +386,10 @@ function M.step(d,c,dt,i,u)
     if not cue or d.wheelShock or abs(cue.kmh-c.v*3.6)>5 or abs(d.steer-cue.steer)>.015
         or not cue.time or not t.dash.last or t.dash.last-cue.time>.15 then cue=nil end
     local x,y=Budget.split(d.axles,t.vehicle,utilization,driveShare,share,cue)
+    if not c.pit and not c.disconnected and not c.override and not c.assisted and not d.recovery
+        and not d.gap and c.out==0 and not d.probe then
+      Budget.preview(d.axles,d,t.vehicle,math.floor(c.v*3.6+.5)/3.6,utilization,dt)
+    else d.axles.forecast,d.axles.priorSteer=nil,nil end
     if d.tyres and (x~=driveShare or y~=share) then d.tyres.adjusted=d.tyres.adjusted+1 end
     driveShare,share=x,y
   end
@@ -479,6 +486,9 @@ function M.step(d,c,dt,i,u)
       and not c.override and not c.pit and not c.disconnected and (c.spin or 0)<.07
       and d.slip<1.04 and abs(d.beta or 0)<.04 and a.conf>0
     local request=g
+    if ordinary and d.filter=='combined' and not d.probe and not d.gasTest then
+      g=Budget.pickup(a,g,d.gas,utilization,dt)
+    else a.recentPeak,a.rebound,a.peakAge=nil,nil,nil end
     g=Budget.pedal(a,g,d.gas,dt,ordinary)
     a.requestGas,a.requestBrake,a.corrected=request,b,g<request
     if a.corrected then d.filter='reopen' end

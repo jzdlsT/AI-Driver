@@ -10,6 +10,8 @@ P.modes={
   {id='C30',name='常规测试',laps=30},
   {id='A0',name='A0 · 不学习',laps=10,reference=true,fixed=true}
 }
+P.labels={}
+for i,s in ipairs(P.modes) do P.labels[i]=s.name..'  ·  '..s.laps..' 圈' end
 function P.select(i)
   return P.modes[i or 5] or P.modes[5]
 end
@@ -20,7 +22,7 @@ function P.open(b,mode,storage,profile,condition,wear,gain)
   b.spec,b.budget,b.wear=mode,mode.laps,wear
   b.condition=condition..' wear='..wear.label
   if mode.id~='A' and not mode.paired then return true end
-  local k='exp072:'..profile..':'..b.condition..(':ffb%.5f:'):format(gain or 0)
+  local k='exp073:'..profile..':'..b.condition..(':ffb%.5f:'):format(gain or 0)
   local ok,db=pcall(storage,{seed='',ref='',plan=''},k)
   if not ok or not db then return nil,'对照存档不可用' end
   b.bank=db

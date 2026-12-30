@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.2',budget=30}
+local B={version='0.7.3',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -20,6 +20,11 @@ local function report(b)
     if b.pair then add('B2 − B1',b.pair) add('配对圈数',b.pairsClean or 0) end
   end
   add('可比 / 时钟缺口圈',b.cleanN..' / '..b.gapLaps)
+  if b.previewTime then
+    add('动力学预判',('%.1f s'):format(b.previewTime))
+    add('回油 / 松刹请求',('%d / %d'):format(b.pickupN,b.trailN))
+    add('收益升挡请求',b.earlyN)
+  end
   if b.errTime and b.errTime>0 then add('平均横偏',('%.2f m'):format(b.errSum/b.errTime)) end
   add('计时尝试',b.n..' / '..b.budget)
   add('有效 / 无效',b.valid..' / '..(b.n-b.valid))
@@ -87,8 +92,43 @@ function B.new()
     unseen=0,unmatched=0,adopted=0,aborted=0,samples=0,mae=0,result='进行中'}
 end
 function B.open(storage)
-  local ok,db=pcall(storage,{title='',rows='',state='',serial=0,series=''},'benchmark1:last:')
+  local fields={title='',rows='',state='',serial=0,series='',interrupted=''}
+  for i=1,6 do fields['done'..i]='' end
+  local ok,db=pcall(storage,fields,'benchmark1:last:')
   if ok and db then return db end
+end
+-- Run-local counters live in B.new. Only immutable report strings go into
+-- the recent list. Keep completed runs even after repeated aborted starts.
+local function remember(db)
+  if not db or db.rows=='' or db.serial<=0 then return end
+  local state=db.state=='进行中' and '未完成' or db.state
+  local item=table.concat({db.serial,state,db.title,db.rows},'\n')
+  if state=='完成' then
+    if db.done1==item then return end
+    for i=6,2,-1 do db['done'..i]=db['done'..(i-1)] or '' end
+    db.done1=item
+  else db.interrupted=item end
+end
+function B.history(db)
+  local result={}
+  if not db then return result end
+  local function unpackRow(s)
+    if not s then return end
+    local id,state,title,rows=s:match('^(%d+)\n([^\n]+)\n([^\n]*)\n(.+)$')
+    if not id then return end
+    result[#result+1]={id=tonumber(id),state=state,title=title,rows=rows,live=false,
+      label='#'..id..'  '..(rows:match('测试方案|([^\n]+)') or '常规测试')..' · '..state}
+  end
+  -- Called only on plugin load or after the controls have been released.
+  -- The legacy last slot also recovers a crash at the last saved lap.
+  local ok=pcall(remember,db)
+  if ok then
+    unpackRow(db.interrupted)
+    for i=1,6 do unpackRow(db['done'..i]) end
+    table.sort(result,function(a,b) return a.id>b.id end)
+  end
+  if not result[1] and db.rows~='' then result[1]=B.view(nil,db) end
+  return result
 end
 function B.prepare(b,db,storage,profile,condition,pit,log)
   b.db,b.log,b.pit=db,log,pit
@@ -111,6 +151,15 @@ function B.save(b)
     for i=1,b.n do series[i]=tostring(b.laps[i] or 0)..(b.clean[i] and '' or '*') end
     b.db.title,b.db.rows,b.db.state,b.db.series=b.title,b.rows,b.result,table.concat(series,',')
   end
+end
+-- Count requested corrections separately from their downstream authority.
+function B.response(b,d,dt)
+  if not b or b.result~='进行中' or d.pit or d.recovery or d.finishing or dt<=0 or dt>.12 then return end
+  local a=d.axles
+  b.previewTime=(b.previewTime or 0)+(a and a.forecast and dt or 0)
+  b.pickupN=(b.pickupN or 0)+(a and a.forecast and (a.feedGas or 0)>.001 and 1 or 0)
+  b.trailN=(b.trailN or 0)+(a and a.forecast and (a.feedBrake or 0)>.001 and 1 or 0)
+  b.earlyN=(b.earlyN or 0)+(d.paidShift and 1 or 0)
 end
 function B.note(b,msg)
   if not b or b.result~='进行中' then return end

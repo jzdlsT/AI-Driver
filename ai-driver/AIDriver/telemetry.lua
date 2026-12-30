@@ -7,7 +7,8 @@ local keys={'seq','time_s','physics_ms','dt_s','lap','attempts','spline','speed_
   'transfer','rescue','pit','finish','clock_gap','background','samples','mae','stage','hand','lap_ms','sector_ac','sector_ui','delta_ms','sector_ms','clutch',
   'up_cmd','down_cmd','fault','session_pit','in_lane','progress_m','target_mps','steer_driver','gas_driver','brake_driver',
   'model_gas','model_brake','grip_state','grip_advice','shift_target','gear_change','diverging','replanned','condition',
-  'discontinuity','dirty','mixed','course_id','active_shape','damage_0','damage_1','damage_2','damage_3'}
+  'discontinuity','dirty','mixed','course_id','active_shape','damage_0','damage_1','damage_2','damage_3',
+  'forecast_conf','forecast_kmh','future_u','future_front','future_rear','pickup_trim','trail_trim','shift_gain_mps','shift_delay_s','physics_dt_ms','shift_early'}
 local wheel={'angularSpeed','tyreLoadedRadius','slipRatio','slipAngle','ndSlip','load','surfaceGrip','suspensionTravel',
   'tyreCoreTemperature','tyrePressure','surfaceSectionIndex','tyreWear','tyreVirtualKM','tyreGrain','tyreBlister','tyreFlatSpot',
   'tyreInsideTemperature','tyreMiddleTemperature','tyreOutsideTemperature','brakeTemperature','tyreDirty','tyreStaticPressure'}
@@ -48,7 +49,7 @@ local function start(t,fs,root,name,meta,track)
     end
   end
   assert(t.path,'cannot allocate unique folder')
-  save(t,'session.txt','schema=072\ntraining=false\nhz_target=20\n'..meta..'\n')
+  save(t,'session.txt','schema=073\ntraining=false\nhz_target=20\n'..meta..'\n')
   if track then
     local a={'index,x,z,offset_m,curvature,ds_m'}
     for i=0,track.n-1 do
@@ -69,6 +70,10 @@ local function sample(t,dt,d,c,s,input,sec)
     chunk(t)
   end
   local elapsed=t.time-(t.last or 0)
+  local physicsDt=c.timestamp and t.physicsTime and c.timestamp-t.physicsTime
+  t.physicsTime=c.timestamp
+  local gap=elapsed>.2 or (physicsDt and (physicsDt>200 or physicsDt<0)) or false
+  if gap then note(t,('clock dt=%.4f physics_ms=%s'):format(elapsed,tostring(physicsDt))) end
   t.last,t.lastLap,t.n=t.time,c.lapCount,t.n+1
   local acc,rot,pos,look,vel=c.acceleration or {},c.localAngularVelocity or {},c.position or {},c.look or {},c.localVelocity or {}
   local a=d.axles or {}
@@ -81,11 +86,13 @@ local function sample(t,dt,d,c,s,input,sec)
     input.gas,input.brake,input.steer,input.clutch,input.requestedGearIndex,d.rawGas,d.rawBrake,d.limit,d.filter,d.slip,d.beta,acc.x,acc.z,rot.y,
     pos.x,pos.y,pos.z,look.x,look.z,vel.x,vel.z,c.fuel,c.compoundIndex,c.tractionControlMode,c.absMode,c.tractionControlInAction,c.absInAction,
     c.wheelsOutside,c.isLapValid,s.roadTemperature,s.roadGrip,s.rainWetness,s.tyreConsumptionRate,c.ffbFinal,d.error,d.pathError,d.lineOffset,
-    d.lineRequest,d.utilization,a.front,a.rear,a.transfer,d.recovery~=nil,d.pit~=nil,d.finishing==true,elapsed>.2,not s.isWindowForeground,
+    d.lineRequest,d.utilization,a.front,a.rear,a.transfer,d.recovery~=nil,d.pit~=nil,d.finishing==true,gap,not s.isWindowForeground,
     m.n,m.mae,d.trials and d.trials.stage,t.manual and 'human' or 'AI',c.lapTimeMs,c.currentSector,sec.current,
     sec.delta,sec.running and sec.running.ms,c.clutch,input.gearUp,input.gearDown,d.shiftFault,c.isInPit,c.isInPitlane,d.progress,d.target,
     d.steer,d.gas,d.brake,a.requestGas,a.requestBrake,d.tyres and d.tyres.mode,d.tyres and d.tyres.suggest,d.shift and d.shift.target,
-    d.shift~=nil,d.diverging,d.replanned,d.condition,d.discontinuity,d.dirty,d.mixed,route.group and route.group.id,route.path and route.path.variant,damage[0],damage[1],damage[2],damage[3]}
+    d.shift~=nil,d.diverging,d.replanned,d.condition,d.discontinuity,d.dirty,d.mixed,route.group and route.group.id,route.path and route.path.variant,damage[0],damage[1],damage[2],damage[3],
+    a.forecast,a.forecast and a.predictedSpeed*3.6,a.forecast and a.futureU,a.forecast and a.nextFront,
+    a.forecast and a.nextRear,a.forecast and a.feedGas,a.forecast and a.feedBrake,d.shiftAdvantage,d.shiftCost,physicsDt,d.paidShift}
   for i=1,#keys do v[i]=field(v[i]) end
   for i=0,3 do
     local w=c.wheels and c.wheels[i] or {}

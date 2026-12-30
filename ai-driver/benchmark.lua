@@ -26,7 +26,7 @@ end
 local saved={}
 local function run(hz,mu,lag,steering,variant,offset,speed,angle)
   local ratios={78,116,153,194,235,282}
-  local ups,downs=0,0
+  local ups,downs,limiterAge,maxLimiter=0,0,0,0
   local start=P(0)
   local h=math.atan(P(1)[2]-start[2],P(1)[1]-start[1])
   local pos={x=start[1]-sin(h)*(offset or 0),z=start[2]+cos(h)*(offset or 0)}
@@ -240,6 +240,8 @@ local function run(hz,mu,lag,steering,variant,offset,speed,angle)
       end
       car.rpm=max(900,speed/ratios[car.gear]*car.rpmLimiter)
       if car.rpm>=car.rpmLimiter then gas=0 end
+      limiterAge=car.rpm>=car.rpmLimiter and controls.gas>.8 and t>=shiftTime and limiterAge+dt or 0
+      maxLimiter=max(maxLimiter,limiterAge)
     elseif t>=shiftTime and car.gear<5 and speed>upshift[car.gear] then
       car.gear=car.gear+1
       shiftTime=t+.22
@@ -318,8 +320,13 @@ local function run(hz,mu,lag,steering,variant,offset,speed,angle)
       finish=t
     elseif not handoff and car.lapCount>=runs then
       if manual then
-        assert(ups>=runs and downs>=runs)
         print('MODEL ONLY manual up/down',ups,downs)
+        if slug=='synthetic-sweeper' then
+          -- A constant-radius sequence can legitimately stay in gear.
+          -- Each individual shift is already checked for over-rev and overlap.
+          assert(ups>0 and car.gear==1+ups-downs and maxLimiter<.5,
+            'inconsistent gear count or sustained limiter')
+        else assert(ups>=runs and downs>=runs,'insufficient shifts for test') end
       end
       script.update(dt)
       if trace then trace:close() end

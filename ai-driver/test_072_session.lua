@@ -12,7 +12,7 @@ for index=1,3 do
     sim.tyreConsumptionRate=0
     api.storage=function(layout,k)
       assert(not k:match('^lab05') and not k:match('^trial062:') and not k:match('^group068:'))
-      if k:match('^exp072:') then bank[k]=bank[k] or layout return bank[k] end
+      if k:match('^exp073:') then bank[k]=bank[k] or layout return bank[k] end
       local db=get(layout,k)
       if k=='benchmark1:last:' then report=db end
       return db

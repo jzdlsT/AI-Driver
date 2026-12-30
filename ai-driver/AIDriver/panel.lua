@@ -234,6 +234,33 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     if click then out.page=key end
     y=y+r
   end
+  -- Native CSP popups escape the scrolling child. Older adapters get an
+  -- expandable list with the same direct choices and no cycling.
+  local function dropdown(id,items,index,key)
+    local function name(i)
+      local item=items[i]
+      return type(item)=='string' and item or item.label or '历史测试'
+    end
+    if ui.combo and ui.selectable and ui.setNextItemWidth then
+      ui.setCursor(vec2(x,y))
+      ui.setNextItemWidth(w)
+      ui.combo('##ad_'..id,name(index),function()
+        for i=1,#items do
+          if ui.selectable(name(i)..'##'..id..i,i==index,nil,vec2(0,r)) then out[key]=i end
+        end
+      end)
+      y=y+r+gap
+    else
+      if button(id,x,y,w,r,name(index)..'   ▾',f,card,mint) then out.menu=p.menu~=id and id or false end
+      y=y+r+gap
+      if p.menu==id then
+        for i=1,#items do
+          if button(id..i,x,y,w,r,name(i),f,card,index==i and mint or light) then out[key],out.menu=i,false end
+          y=y+r+2
+        end
+      end
+    end
+  end
   local function stopNow()
     if v.training and not v.finishing and not v.reset and not v.stopAfter and v.active and v.after and not v.pit and not v.recovery then
       if button('stop',x,y,w,r,'现在收车回房',f,card,alert) then out.act='finish' end
@@ -244,13 +271,15 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     local history=p.page=='history'
     local b=history and v.previousTest or (not history and v.testing and v.benchmark or nil)
     if history then
-      section('上次测试',b and ('上次 · '..b.state) or '无记录')
+      section('测试记录',b and ((v.recentIndex or 1)==1 and '上次 · ' or '历史 · ')..b.state or '无记录')
+      if v.recent and #v.recent>0 then dropdown('recent',v.recent,v.recentIndex,'recentIndex') end
     elseif v.testing then
       section('本次测试',b and b.state or '准备中')
     else
       section('测试准备',v.active and '请先收车' or v.testBlock or '待开始')
     end
     if not history and not v.testing then
+      if v.choices then dropdown('spec',v.choices,v.choice,'choice') end
       local h=r*1.8
       box(x,y,w,h,card,7)
       box(x,y+7,3,h-14,mint,1)
@@ -259,8 +288,6 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       text(x+w*.65,y,w*.35-10,h,(v.budget or 30)..' 圈',f+3,mint,1,bold)
       y=y+h+gap
       if v.spec then
-        if button('spec',x,y,w,r,v.spec..'   › 切换',f,card,mint) then out.choice=(v.choice or 1)%6+1 end
-        y=y+r+gap
         row('游戏胎损',v.wearLabel)
         if v.canLock or v.lockWear then switch('lockWear','仅本测试锁磨损里程',v.lockWear) end
         row('遥测归档',v.archiveLabel)
@@ -486,6 +513,7 @@ function P.draw(v,prefs)
   if prefs.testing and not v.testing and not v.active and v.previousTest and v.previousTest.state=='完成' then prefs.page='history' end
   prefs.running,prefs.pending,prefs.testing=v.active,v.pending,v.testing
   p.page=prefs.page or 'main'
+  p.menu=prefs.menu
   local x,y=origin.x+p.pad,origin.y
   local f,w=p.f,p.col-2*p.pad
   box(origin.x,origin.y,width,height,bg,8)
@@ -523,7 +551,7 @@ function P.draw(v,prefs)
     if hh>=40 then hero(v,x,y,w,hh,f) y=y+hh+4 end
   end
   if p.page=='history' and ready then
-    if button('to_test',x,y,w,p.action,'返回本次测试',f,card,light) then out.page='benchmark' end
+    if button('to_test',x,y,w,p.action,'返回测试设置',f,card,light) then out.page='benchmark' end
   else
     actions(v,out,x,y,w,p.action,f,p.page=='benchmark')
   end
@@ -561,6 +589,8 @@ function P.draw(v,prefs)
       drawer(v,out,p,a.x+p.pad,a.y,avail,sh,p.wide)
     end)
   end
+  if out.menu~=nil then prefs.menu=out.menu end
+  if out.page or out.act or v.testing and prefs.menu=='spec' then prefs.menu=nil end
   prefs.page=out.page or p.page
   return out
 end

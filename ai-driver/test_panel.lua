@@ -247,12 +247,14 @@ interact('tab_benchmark')
 interact()
 assert(labels['开始测试 · 40 圈'])
 interact('spec')
+interact('spec2')
 interact()
 assert(labels['开始测试 · 10 圈'])
 interact('bench_start')
 interact()
 assert(saved['benchmark1:last:'].serial==0 and labels['需同条件 A 组'])
-for i=1,5 do interact('spec') end
+interact('spec')
+interact('spec1')
 interact()
 assert(labels['开始测试 · 40 圈'])
 game.isOnlineRace=true
@@ -308,4 +310,23 @@ assert(labels['上次 · 中断'] and not labels['开始测试 · 40 圈'])
 interact('to_test')
 interact()
 assert(labels['开始测试 · 40 圈'] and not labels['计时尝试'])
+-- Production CSP path: choose a specific item without cycling or starting.
+local selectIndex,selectedCount=4,0
+ui.setNextItemWidth=function(width) assert(width>0) end
+ui.combo=function(label,preview,draw)
+  assert(label=='##ad_spec' and preview:find('圈'))
+  selectedCount=0
+  draw()
+end
+ui.selectable=function(title,chosen,flags,size)
+  selectedCount=selectedCount+1
+  return selectedCount==selectIndex
+end
+interact()
+assert(selectedCount==6)
+selectIndex=5
+interact()
+selectIndex=nil
+interact()
+assert(labels['开始测试 · 30 圈'] and last.serial==1)
 print('PASS version test launch, online and brake exclusions, stop and restore')
