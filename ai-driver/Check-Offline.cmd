@@ -9,7 +9,7 @@ if not exist "%LUA%" (
   exit /b 2
 )
 pushd "%~dp0" || exit /b 2
-for %%T in (test_0691 test_pit_069 test_069 test_version_metrics test_068 test_067 test_066 test_065 test_064 test_063 test_062 test_interval test_lap_clock test_panel) do (
+for %%T in (test_070 test_0691 test_pit_069 test_069 test_version_metrics test_068 test_067 test_066 test_065 test_064 test_063 test_062 test_interval test_lap_clock test_panel) do (
   "%LUA%" --safer --nosocket "%%T.lua" check
   if errorlevel 1 (
     echo FAILED %%T

@@ -1,5 +1,5 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.6.9.1',budget=30}
+local B={version='0.7.0',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -50,6 +50,14 @@ local function report(b)
     if b.result=='完成' and b.best and b.samples>0 and not b.changed and not b.disabled then
       add('最快差值',delta(b.best-b.previous.best))
     end
+  end
+  if b.grip then
+    add('抓地复核 / 低抓圈',b.grip.review..' / '..b.grip.low)
+    add('油门 / 制动往复',b.grip.g..' / '..b.grip.b)
+    add('制动误差 · m/s²',b.grip.n>0 and ('%.2f'):format(b.grip.err/b.grip.n) or '等待样本')
+    add('轴荷修正 / 松刹帧',b.grip.axle..' / '..b.grip.trim)
+    add('回油修正帧',tostring(b.grip.reopen))
+    add('换胎建议圈数',tostring(b.grip.pit))
   end
   add('跨车迁移','待成对测试')
   return table.concat(rows,'\n')
@@ -122,6 +130,17 @@ function B.note(b,msg)
     elseif t=='interrupted' then b.aborted=b.aborted+1
     elseif msg:match(' adopted=') then b.adopted=b.adopted+1 end
   elseif msg:match('^disabled ') or msg:match('^interrupt reason=profile .*disabled=true') then b.disabled=true end
+end
+function B.grip(b,t)
+  if b.result~='进行中' then return end
+  local r=b.grip or {review=0,low=0,g=0,b=0,pit=0,axle=0,trim=0,reopen=0,n=0,err=0}
+  b.grip=r
+  if t.mode=='low' then b.changed=true end
+  r.axle,r.trim,r.reopen=r.axle+t.stats.adjusted,r.trim+t.stats.trimmed,r.reopen+t.stats.softened
+  r.review,r.low=r.review+(t.review and 1 or 0),r.low+(t.mode=='low' and 1 or 0)
+  r.g,r.b=r.g+t.stats.flips,r.b+t.stats.brakes
+  r.pit=r.pit+(t.suggest and 1 or 0)
+  r.n,r.err=r.n+t.stats.n,r.err+(t.stats.err or 0)*t.stats.n
 end
 function B.lap(b,number,ms,timed,rescue,model)
   if b.result~='进行中' or number~=b.n+1 or number>B.budget then return end

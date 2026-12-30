@@ -328,6 +328,20 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     row('滑移指标',('%.2f'):format(v.slip))
     if v.limit then row('当前控制',v.limit) end
     if v.policy=='self' then
+      if v.grip then
+        local t=v.grip
+        row('抓地观察',v.gripLabel)
+        row('低抓迹象 / 可比区',t.votes..' / '..t.matched)
+        if t.suggest then row('换胎建议','多区持续下降') end
+        row('低抓证据强度',('%.0f%%'):format(100*t.confidence))
+        if t.stats then
+          row('油门 / 制动往复',t.stats.flips..' / '..t.stats.brakes)
+          row('制动误差',t.stats.err and ('%.2f m/s²'):format(t.stats.err) or '等待样本')
+        end
+      end
+      if v.axles and v.axles.front then
+        row('前 / 后轴余量估计',('%.2f / %.2f'):format(v.axles.front,v.axles.rear))
+      end
       row('调校存档',tostring(v.slot))
       if v.samples then
         row('标定样本',tostring(v.samples)..(v.localStore and '  ·  本地' or '  ·  仅本段'))
@@ -385,7 +399,9 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         or not v.timed and '出场圈' or ('第 '..(v.attempts+1)..total..' 圈')
       caption='有效 '..v.valid..' · '..caption
     end
-    label(x,y,w,1.6*f,title,caption,f-1,v.frozen and alert or mint)
+    local advisory=v.grip and v.grip.suggest and not v.finishing
+    if advisory then caption='低抓 · 建议换胎' end
+    label(x,y,w,1.6*f,title,caption,f-1,(v.frozen or advisory) and alert or mint)
     y=y+1.6*f
     if v.training and v.goal>0 then
       box(x,y,w,3,track,2)

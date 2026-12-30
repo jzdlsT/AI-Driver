@@ -4,6 +4,7 @@ local Search=require('./pedal_search')
 local Actions=require('./trial_actions')
 local Exit=require('./exit_response')
 local Axle=require('./axle_response')
+local Budget=require('./axle_budget')
 local Capability=require('./capability')
 local Corner=require('./corner_response')
 local Practice=require('./practice')
@@ -187,6 +188,12 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
     local topup=min(correction052,max(0,need-force))
     if d.urgent then d.urgent=topup>0 end
     force=min(brake,force+topup)
+    if d.axles and d.committed and strong and not d.urgent and not d.locked and not c.assisted
+        and not c.disconnected and spare>0 and not d.probe and (d.decelGap or 0)==0 then
+      local released=Budget.release(d.axles,force,total,d.measured,d.utilization)
+      if released<force and d.tyres then d.tyres.trimmed=d.tyres.trimmed+1 end
+      force=released
+    end
     if d.t.policy=='self' then d.force052=force end
     if force>1 then return 0,force/d.stopping,spare,q end
   end
@@ -314,6 +321,20 @@ function M.step(d,c,dt,i,u)
     if tests and tests.restore and d.merging and not d.replanned then d.practice=nil end
     d.readOnly=d.merging or c.out>0 or tests and tests.restore
     follow(d,c,dt)
+    if d.axles then
+      local a=d.axles
+      if d.gap or d.recovery or c.disconnected or c.override or c.pit or d.merging or c.out>0
+          or dt>.20 or d.shift or d.shiftFault or d.resumeTime then Budget.clear(a)
+      else
+        Budget.observe(a,c.clock and c.clock*.001 or d.time,c.v*3.6,c.gear,c.rpm,
+          d.gas,d.brake,d.stopping,d.overrun or 0)
+        if a.brakeError and d.tyres and not d.locked and not c.assisted then
+          local s=d.tyres
+          s.brakeN,s.error=s.brakeN+1,s.error+abs(a.brakeError)
+        end
+        a.brakeError=nil
+      end
+    end
     base=(t.vehicle.lateral or 6.2)*1.17*factor
     aero=(t.vehicle.aeroPrior or 0)*factor
     ay=base+aero*c.v*c.v
@@ -353,6 +374,14 @@ function M.step(d,c,dt,i,u)
   local share=min(1,sqrt(.5*(room+sqrt(room*room+.024))))
   local driveShare=min(1,share+.14*math.exp(-3*max(0,utilization-1))
     *clamp(1-(c.spin or 0)/.09,0,1))
+  if base and d.axles then
+    local cue=t.dash.ffb and t.dash.ffb.estimate
+    if not cue or d.wheelShock or abs(cue.kmh-c.v*3.6)>5 or abs(d.steer-cue.steer)>.015
+        or not cue.time or not t.dash.last or t.dash.last-cue.time>.15 then cue=nil end
+    local x,y=Budget.split(d.axles,t.vehicle,utilization,driveShare,share,cue)
+    if d.tyres and (x~=driveShare or y~=share) then d.tyres.adjusted=d.tyres.adjusted+1 end
+    driveShare,share=x,y
+  end
   local brake=max(.5,(base and d.stopping*.90*stopFactor or min(8.9*factor,d.stopping*.90))*share)
   -- Keep longitudinal headroom before a rapid steering reversal.
   local ahead=t.p[(i+math.floor(c.v*.32/t.step))%t.n]
@@ -438,6 +467,17 @@ function M.step(d,c,dt,i,u)
   end
   if g>power/d.thrust then d.filter='combined' end
   g=min(g,power/d.thrust)
+  if d.axles then
+    local a=d.axles
+    local ordinary=b==0 and d.brake==0 and utilization>.38 and not d.urgent and not d.locked
+      and not d.shift and not d.merging and not d.wheelShock and not d.pedalTrial
+      and not c.override and not c.pit and not c.disconnected and (c.spin or 0)<.07
+      and d.slip<1.04 and abs(d.beta or 0)<.04 and a.conf>0
+    local request=g
+    g=Budget.pedal(a,g,d.gas,dt,ordinary)
+    a.requestGas,a.requestBrake,a.corrected=request,b,g<request
+    if a.corrected then d.filter='reopen' end
+  end
   -- Filter ordinary requests in seconds, before the independent emergency,
   -- spin, lock, pit and end-of-stint guards. Never overlap the two pedals.
   if b>0 then

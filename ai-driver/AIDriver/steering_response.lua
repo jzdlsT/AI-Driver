@@ -55,7 +55,7 @@ function F.push(m,t,kmh,s,g,b,force)
   m.n=m.n+1
   local state,ratio,se=identify(m,id,band)
   m.status=state or 'pending'
-  if state then m.estimate={status=state,ratio=ratio,se=se,kmh=kmh,steer=s} end
+  if state then m.estimate={time=t,status=state,ratio=ratio,se=se,kmh=kmh,steer=s} end
   return state,ratio,se
 end
 function F.encode(m)

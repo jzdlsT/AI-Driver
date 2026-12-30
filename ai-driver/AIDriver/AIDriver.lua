@@ -16,6 +16,8 @@ local Transfer=require('./transfer')
 local Dynamics=require('./dynamics')
 local Search=require('./pace_search')
 local Dash=require('./dashboard')
+local Tyres=require('./tyre_state')
+local Budget=require('./axle_budget')
 local Trace=require('./action_trace')
 local Trials=require('./trials')
 local Corner=require('./corner_response')
@@ -285,7 +287,8 @@ local function release(reason)
   end
   if state then experiment(state,Trials.abort,state.finishing and 'finish' or 'takeover') end
   if state and state.trace then pcall(Trace.flush,state.trace,traceLog) end
-  if state and state.t.dash and not state.t.freeze then pcall(Dash.save,state.t.dash) end
+  -- Only completed, reviewed passes may reach the persistent driver models.
+  if state and state.t.dash and not state.t.freeze and not state.tyres then pcall(Dash.save,state.t.dash) end
   status=reason
   if shadow then pcall(Observer.close,shadow,reason) shadow=nil end
   log(reason)
@@ -342,6 +345,68 @@ local function available(fromPit)
   if not car.physicsAvailable or car.isAIControlled or car.isRetired then return 'No player physics' end
   if (car.isInPit or car.isInPitlane) and not (fromPit or state and (state.finishing or state.pit)) then return 'Pit lane' end
   return nil
+end
+
+local function initLearners(d,id)
+  d.corner=Corner.new(track.length,trialLog)
+  if not id or hand.mode~='training' then return end
+  id=id..':'..tostring(track.line.id)
+  local ok,storage=pcall(learningStorage,{hints='',cursor=0},'trial062:'..id)
+  d.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
+  d.trials.corner=d.corner
+  local opened,book=pcall(learningStorage,{groups=''},'group068:'..id)
+  Trials.enablePractice(d.trials,track,opened and book or nil)
+  trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
+end
+
+local function switchGrip(d,prior)
+  local mode=d.tyres.mode
+  local b=track.dash
+  Dash.interrupt(b,'grip')
+  d.gripBanks[prior]={dash=b,corner=d.corner,trials=d.trials}
+  local cached=d.gripBanks[mode]
+  if cached then
+    track.dash,d.corner,d.trials=cached.dash,cached.corner,cached.trials
+    d.gripBanks[mode]=nil
+  else
+    local key=profile and ('low070:'..profile)
+    track.dash=Dash.open(key,learningStorage,car.ffbMultiplier)
+    d.trials=nil
+    initLearners(d,key)
+  end
+  if d.corner then d.corner.history={} end
+  d.capRound,d.probe,d.practice,d.routeModel,d.pressureWindow,d.responseError=nil,nil,nil,nil,nil,nil
+  Budget.clear(d.axles)
+  track.vehicle.envelope=Capability.build(track.dash,track.vehicle,within(car.gearCount,1,12,6))
+  Dash.checkpoint(track.dash)
+  event(('grip-bank from=%s to=%s prior=%d'):format(prior,mode,track.dash.model.n))
+end
+
+local function gripCross(d,clean,attempt)
+  local t=d.tyres
+  if not t then return end
+  local prior=t.mode
+  local changed,review,usable=Tyres.cross(t,clean)
+  local q=t.stats
+  local a=q.peak
+  event(('grip lap=%d mode=%s review=%d evidence=%d/%d confidence=%.2f suggest=%d flips=%d/%d reopen=%d brakeMAE=%s n=%d'):format(
+    car.lapCount,t.mode,review and 1 or 0,t.votes,t.matched,t.confidence,t.suggest and 1 or 0,
+    q.flips,q.brakes,q.softened,q.err and ('%.2f'):format(q.err) or '-',q.n))
+  if q.adjusted>0 or q.trimmed>0 then event(('axle lap=%d correctionFrames=%d releaseFrames=%d'):format(
+    car.lapCount,q.adjusted,q.trimmed)) end
+  if a then event(('pedal lap=%d k=%d request=%.3f/%.3f output=%.3f/%.3f cause=%s'):format(
+    car.lapCount,a.k,a.g,a.b,a.x,a.y,a.reason)) end
+  if bench and attempt then Bench.grip(bench,t) end
+  if review or changed then
+    experiment(d,Trials.abort,'grip-change')
+    Dash.undo(track.dash)
+    if changed then switchGrip(d,prior) end
+    d.probe,d.practice,d.routeModel=nil,nil,nil
+  elseif usable or not attempt and not d.mixed and not d.hadRescue and not d.dirty then
+    Dash.checkpoint(track.dash)
+  else
+    Dash.undo(track.dash)
+  end
 end
 
 local function start(fromPit,resuming)
@@ -428,15 +493,13 @@ local function start(fromPit,resuming)
     archive=ok and obj or nil
   end
   if track.dash then state.trace=Trace.new(ac.storage,journal and journal.id) end
-  if track.dash and not fixed then state.corner=Corner.new(track.length,trialLog) end
-  if track.dash and profile and hand.mode=='training' and not fixed then
-    local id=profile..':'..tostring(track.line.id)
-    local ok,storage=pcall(learningStorage,{hints='',cursor=0},'trial062:'..id)
-    state.trials=Trials.new(track.length,id,trialLog,ok and storage or nil)
-    state.trials.corner=state.corner
-    local opened,book=pcall(learningStorage,{groups=''},'group068:'..id)
-    Trials.enablePractice(state.trials,track,opened and book or nil)
-    trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
+  if track.dash then
+    state.axles=Budget.new()
+    if not fixed then
+      initLearners(state,profile)
+      state.tyres,state.gripBanks=Tyres.new(),{}
+      Dash.checkpoint(track.dash)
+    end
   end
   state.goal,state.attempts,state.validStart=hand.mode=='training' and goal or 0,0,valid
   event(('policy=%s trainingGoal=%d'):format(policy,state.goal))
@@ -647,6 +710,18 @@ local function instrument(d,c)
   local time=type(car.timestamp)=='number' and car.timestamp*.001 or d.time
   Dash.step(b,time,car.speedKmh,car.gear,input.gas,input.brake,input.steer,reason,
     cfg.thrust,cfg.braking,not d.foreground,car.ffbFinal,car.ffbMultiplier)
+  if d.tyres then
+    local t,a=d.tyres,d.axles
+    Tyres.sample(t,time,car.speedKmh,car.gear,input.gas,input.brake,input.steer,reason or d.mixed or d.dirty)
+    if not reason and not d.dirty and not d.mixed and a.requestGas then
+      local err=math.abs(a.requestGas-input.gas)+math.abs(a.requestBrake-input.brake)
+      if a.corrected then t.softened=t.softened+1 end
+      if not t.peak or err>t.peak.err then
+        t.peak={err=err,k=math.floor(car.speedKmh+.5),g=a.requestGas,b=a.requestBrake,x=input.gas,y=input.brake,
+          reason=d.limit=='traction' and 'traction' or d.locked and 'lock' or d.filter~='none' and d.filter or d.limit or '-'}
+      end
+    end
+  end
   if d.trace then
     local ok,err=pcall(Trace.step,d.trace,d,c,input,traceLog)
     if not ok then
@@ -804,9 +879,14 @@ local function tick(dt)
     local mismatch=(track.bankKey and transferKey()~=track.bankKey) or wet()~=d.wetStart or math.abs(sim.roadGrip-d.gripStart)>.035
     local currentProfile=track.dash and labKey()
     if track.dash and currentProfile~=profile then
-      if not track.freeze then pcall(Dash.save,track.dash) end
+      if not track.freeze and not d.tyres then pcall(Dash.save,track.dash) end
       profile=currentProfile
       track.dash=Dash.open(profile,learningStorage,car.ffbMultiplier)
+      Budget.clear(d.axles)
+      if d.tyres then
+        d.tyres,d.gripBanks=Tyres.new(),{}
+        Dash.checkpoint(track.dash)
+      end
       d.wetStart,d.gripStart=wet(),sim.roadGrip
       track.vehicle.envelope=Capability.build(track.dash,track.vehicle,within(car.gearCount,1,12,6))
       mismatch=true
@@ -1004,6 +1084,7 @@ local function tick(dt)
   local crossed=car.lapCount~=d.lap
   local credited=false
   if beam then
+    if d.tyres then Tyres.resetLap(d.tyres) end
     if d.verifiedClock and not d.changed then d.mixed,d.verifiedClock=false,nil end
     log(('TIMING_START count=%d m=%.1f t=%.3f'):format(d.lap,d.firstLine,d.time))
     d.peakError,d.peakSlip,d.peakLat,d.hasGas=0,0,0,false
@@ -1024,6 +1105,7 @@ local function tick(dt)
       event(('training attempt=%d goal=%d'):format(d.attempts,d.goal))
     end
     local timed,ok=LapClock.verdict(complete,car.isLastLapValid,car.previousLapTimeMs,d.hasGas,d.dirty)
+    gripCross(d,ok and not d.mixed and not d.shiftFault and not d.changed and not d.hadRescue,attempt)
     if d.trials then
       experiment(d,Trials.cross,track.dash.model,ok and not d.mixed and not d.shiftFault,
         d.goal>0 and d.goal-d.attempts or nil,timed and not d.changed and not d.shiftFault and (not d.mixed or d.verifiedClock) and not d.discontinuity)
@@ -1413,7 +1495,8 @@ local function responsive()
     local ok,value=pcall(Controls.inspect)
     if ok then rawAxes=value end
   end
-  local vm={benchmark=Bench.view(bench,benchDB),testing=bench~=nil,canTest=benchDB~=nil,
+  local vm={grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
+    axles=d and d.axles,benchmark=Bench.view(bench,benchDB),testing=bench~=nil,canTest=benchDB~=nil,
     rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
     splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
     slot=slot,goal=active and d.goal or goal,goalText=goalText,invalid=goalError,freeze=freeze,frozen=frozen,
@@ -1476,4 +1559,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.6.9.1')
+log('Ready 0.7.0')

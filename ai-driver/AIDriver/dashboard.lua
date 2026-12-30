@@ -43,6 +43,27 @@ function B.open(key,storage,gain)
   return {model=m,key=key,store=store,saved=m.n,ffb=ffb,wheel=wheel,wheelSaved=ffb.n,
     gain=gain,fg=0,bg=0,reason='idle',perGear={}}
 end
+-- Snapshot only fitted cells. No unfinished pedal windows cross the boundary.
+local function snapshot(m)
+  local r={cells={}}
+  for k,v in pairs(m) do if type(v)=='number' then r[k]=v end end
+  for k,v in pairs(m.cells) do
+    local cell={}
+    for name,x in pairs(v) do cell[name]=x end
+    r.cells[k]=cell
+  end
+  return r
+end
+function B.checkpoint(b)
+  b.prior,b.wheelPrior=snapshot(b.model),snapshot(b.ffb)
+end
+function B.undo(b)
+  if not b.prior then return end
+  b.model,b.ffb=b.prior,b.wheelPrior
+  b.last,b.gear,b.ffb.status=nil,nil,'idle'
+  B.checkpoint(b)
+end
+
 local function write(db,model,codec)
   local raw=codec.encode(model)
   if not codec.decode(raw) then return false end
