@@ -392,6 +392,8 @@ local function gripCross(d,clean,attempt)
   event(('grip lap=%d mode=%s review=%d evidence=%d/%d confidence=%.2f suggest=%d flips=%d/%d reopen=%d brakeMAE=%s n=%d'):format(
     car.lapCount,t.mode,review and 1 or 0,t.votes,t.matched,t.confidence,t.suggest and 1 or 0,
     q.flips,q.brakes,q.softened,q.err and ('%.2f'):format(q.err) or '-',q.n))
+  event(('authority lap=%d seconds=%.3f frontLower=%.3f rearLower=%.3f ffbSoft=%.3f gasTime=%.3f gasArea=%.5f brakeTime=%.3f brakeArea=%.5f reopenTime=%.3f'):format(
+    car.lapCount,q.audited,q.front,q.rear,q.soft,q.gTime,q.gArea,q.bTime,q.bArea,q.reopenTime))
   if q.adjusted>0 or q.trimmed>0 then event(('axle lap=%d correctionFrames=%d releaseFrames=%d'):format(
     car.lapCount,q.adjusted,q.trimmed)) end
   if a then event(('pedal lap=%d k=%d request=%.3f/%.3f output=%.3f/%.3f cause=%s'):format(
@@ -580,6 +582,7 @@ local function runBenchmark()
   end
   if policy~='self' or not labKey() then status='车辆或赛道信息不足' return end
   bench=Bench.new()
+  bench.history=Bench.view(nil,benchDB)
   bench.mode,bench.after,bench.freeze,bench.goal=hand.mode,hand.finishLap,freeze,goal
   hand.mode,freeze,goal='training',false,Bench.budget
   local ok,err=pcall(start,true)
@@ -715,6 +718,7 @@ local function instrument(d,c)
     Tyres.sample(t,time,car.speedKmh,car.gear,input.gas,input.brake,input.steer,reason or d.mixed or d.dirty)
     if not reason and not d.dirty and not d.mixed and a.requestGas then
       local err=math.abs(a.requestGas-input.gas)+math.abs(a.requestBrake-input.brake)
+      Budget.account(t,a,input.gas,input.brake)
       if a.corrected then t.softened=t.softened+1 end
       if not t.peak or err>t.peak.err then
         t.peak={err=err,k=math.floor(car.speedKmh+.5),g=a.requestGas,b=a.requestBrake,x=input.gas,y=input.brake,
@@ -1410,7 +1414,7 @@ local function classic(dt)
   end
   if active and state and hand.mode=='training' and ui.button('紧急手动 / Manual now') then release('Emergency manual') end
   if hand.waiting and ui.button('锁定手动 / Cancel return') then H.clear(hand) status='手动  /  Manual' end
-  local report=Bench.view(bench,benchDB)
+  local report=bench and Bench.view(bench,nil)
   if report and (bench or not active) then
     ui.text('版本测试指标 · '..report.state)
     for k,v in report.rows:gmatch('([^|\n]+)|([^\n]+)') do ui.text(k..'   '..v) end
@@ -1496,7 +1500,9 @@ local function responsive()
     if ok then rawAxes=value end
   end
   local vm={grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
-    axles=d and d.axles,benchmark=Bench.view(bench,benchDB),testing=bench~=nil,canTest=benchDB~=nil,
+    axles=d and d.axles,benchmark=bench and Bench.view(bench,nil),
+    previousTest=bench and bench.history or (not bench and Bench.view(nil,benchDB) or nil),
+    testVersion=Bench.version,carName=ac.getCarID(0),layoutName=ac.getTrackFullID('-'),testing=bench~=nil,canTest=benchDB~=nil,
     rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
     splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
     slot=slot,goal=active and d.goal or goal,goalText=goalText,invalid=goalError,freeze=freeze,frozen=frozen,
@@ -1559,4 +1565,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.7.0')
+log('Ready 0.7.1')

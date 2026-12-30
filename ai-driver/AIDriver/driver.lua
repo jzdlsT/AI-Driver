@@ -305,6 +305,7 @@ local function recover(d,c,dt,i,u,offset,alignment)
 end
 
 function D.step(d,c,dt)
+  if d.axles then d.axles.audit=nil end
   assert(check(dt)>0,'Frame gap')
   for _,k in ipairs({'x','z','fx','fz','s','v','slip','grip','out','spin'}) do check(c[k]) end
   assert(c.v>=0 and c.v<150,'Invalid speed')
@@ -449,7 +450,14 @@ function D.step(d,c,dt)
     gas=gas/(1+blend*wheelspin*6)
     d.limit='launch'
   elseif c.v<3 then gas,d.limit=min(gas,cfg and cfg.launch or .54),'launch' end
+  local z=d.axles and d.axles.audit
+  if z and z.plannedGas==gas and z.plannedBrake==brake and not d.locked then
+    local beforeGas,beforeBrake=z.gas,z.brake
+    z.gas,z.brake=d.gas,d.brake
+    pedals(z,beforeGas,beforeBrake,dt)
+  else z=nil end
   pedals(d,gas,brake,dt)
+  if z then z.out,z.stop=d.gas,d.brake end
   d.stall=(c.v<.45 and d.gas>.20) and d.stall+dt or 0
   d.time=d.time+dt
   check(d.steer) check(d.gas) check(d.brake)

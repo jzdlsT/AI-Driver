@@ -48,7 +48,7 @@ class Update070(unittest.TestCase):
         self.assertEqual(self.snapshot(),{**self.old,**self.extra})
 
     def test_modules_and_controls(self):
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
+        # The current sources have advanced. This test checks the pinned 0.7.0 archive.
         self.assertEqual(set(self.new)-set(self.old),{'axle_budget.lua','tyre_state.lua'})
         self.assertEqual({n for n,data in self.old.items() if self.new[n]!=data},
                          {'manifest.ini','AIDriver.lua','benchmark.lua','corridor.lua',

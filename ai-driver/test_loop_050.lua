@@ -34,7 +34,7 @@ trainingVariant='wide-lock'
 local function test(freeze)
   local first,saved,frames,scores,faults=true,{},0,0,0
   runs=suite and (tonumber(arg[6]) or 11) or freeze and 3 or 15
-  local timed,guards,failures={},0,0
+  local timed,guards,failures,rescues={},0,0,0
   local attempted,observed=0,0
   function trainingTest(ac,ui,car,sim)
     -- Production CSP supplies a camera enum. Missing enum is a separate test.
@@ -72,6 +72,7 @@ local function test(freeze)
       if msg:find('^AD50 disabled') or msg:find('^AIDriver error') then
         faults=faults+1 print(msg)
       end
+      if msg:find('AIDriver recovery=Rejoin',1,true) then rescues=rescues+1 end
       sink(msg)
     end
   end
@@ -86,6 +87,7 @@ local function test(freeze)
     local sum=0
     for _,ms in ipairs(timed) do sum=sum+ms end
     print('RESULT',arg[2],arg[3],arg[4],#timed,sum/math.max(1,#timed),guards,failures,scores,faults)
+    print('REJOINS',rescues)
     print('BUDGET',table.concat(timed,','),guards,failures,faults)
     local rejected=learningFixture and learningFixture.rejected or 0
     assert(#timed==runs-1-rejected and failures==0 and faults==0)

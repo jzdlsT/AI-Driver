@@ -6,6 +6,8 @@ local function finite(x) return type(x)=='number' and abs(x)<math.huge end
 local function begin(t)
   t.cells,t.metres,t.last,t.bad,t.prev={},0,nil,false,nil
   t.adjusted,t.trimmed=0,0
+  t.audited,t.frontTime,t.rearTime,t.softTime,t.reopenTime=0,0,0,0,0
+  t.gTime,t.gArea,t.bTime,t.bArea=0,0,0,0
   t.flips,t.brakeFlips,t.softened,t.brakeN,t.error,t.peak=0,0,0,0,0,nil
 end
 function T.new()
@@ -115,7 +117,8 @@ function T.cross(t,valid)
     t.good,t.weak,t.confidence,t.matched,t.votes=0,0,0,0,0
     t.review=false
   end
-  t.stats={adjusted=t.adjusted,trimmed=t.trimmed,flips=t.flips,brakes=t.brakeFlips,softened=t.softened,peak=t.peak,
+  t.stats={audited=t.audited,front=t.frontTime,rear=t.rearTime,soft=t.softTime,reopenTime=t.reopenTime,
+      gTime=t.gTime,gArea=t.gArea,bTime=t.bTime,bArea=t.bArea,adjusted=t.adjusted,trimmed=t.trimmed,flips=t.flips,brakes=t.brakeFlips,softened=t.softened,peak=t.peak,
     err=t.brakeN>0 and t.error/t.brakeN or nil,n=t.brakeN}
   begin(t)
   return old~=t.mode,t.review,usable

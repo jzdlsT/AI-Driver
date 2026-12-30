@@ -1,5 +1,5 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.7.0',budget=30}
+local B={version='0.7.1',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -25,6 +25,7 @@ local function report(b)
   add('救援圈',b.rescue)
   add('纵向误差',b.samples>0 and ('%.3f m/s²'):format(b.mae) or '—')
   add('拟合样本',b.samples)
+  if b.survey then add('采样完成段',b.survey) end
   add('已试 / 总弯组',b.started..' / '..(b.groups or '—'))
   add('可比弯组 / 形状数',b.compared..' / '..b.shapes)
   add('跨线可比次数',b.seam)
@@ -56,6 +57,11 @@ local function report(b)
     add('油门 / 制动往复',b.grip.g..' / '..b.grip.b)
     add('制动误差 · m/s²',b.grip.n>0 and ('%.2f'):format(b.grip.err/b.grip.n) or '等待样本')
     add('轴荷修正 / 松刹帧',b.grip.axle..' / '..b.grip.trim)
+    if (b.grip.audited or 0)>0 then
+      add('踏板核对时长',('%.1f s'):format(b.grip.audited))
+      add('油 / 刹介入秒',('%.2f / %.2f'):format(b.grip.gTime,b.grip.bTime))
+      add('等效全踏板秒',('%.3f / %.3f'):format(b.grip.gArea,b.grip.bArea))
+    end
     add('回油修正帧',tostring(b.grip.reopen))
     add('换胎建议圈数',tostring(b.grip.pit))
   end
@@ -96,6 +102,8 @@ function B.note(b,msg)
   if msg:match('^guard at=') then
     b.guards=b.guards+1
     if (tonumber(msg:match('hit=(%d+)')) or 0)>1 then b.repeats=b.repeats+1 end
+  elseif msg:match('^survey ') then
+    b.survey=msg:match('ready=(%d+/%d+)')
   elseif msg:match('^course groups=') then
     b.groups=tonumber(msg:match('groups=(%d+)'))
   elseif msg:match('^detail ') or msg:match('^practice asked=') then
@@ -135,6 +143,7 @@ function B.grip(b,t)
   if b.result~='进行中' then return end
   local r=b.grip or {review=0,low=0,g=0,b=0,pit=0,axle=0,trim=0,reopen=0,n=0,err=0}
   b.grip=r
+  for _,k in ipairs({'audited','gTime','gArea','bTime','bArea'}) do r[k]=(r[k] or 0)+(t.stats[k] or 0) end
   if t.mode=='low' then b.changed=true end
   r.axle,r.trim,r.reopen=r.axle+t.stats.adjusted,r.trim+t.stats.trimmed,r.reopen+t.stats.softened
   r.review,r.low=r.review+(t.review and 1 or 0),r.low+(t.mode=='low' and 1 or 0)

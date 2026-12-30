@@ -192,6 +192,7 @@ local function entry(d,c,n,k,power,brake,loss,engine,dt)
         and not c.disconnected and spare>0 and not d.probe and (d.decelGap or 0)==0 then
       local released=Budget.release(d.axles,force,total,d.measured,d.utilization)
       if released<force and d.tyres then d.tyres.trimmed=d.tyres.trimmed+1 end
+      if released<force and released>1 then d.trimFrom=force/d.stopping end
       force=released
     end
     if d.t.policy=='self' then d.force052=force end
@@ -307,6 +308,8 @@ local function follow(d,c,dt)
   end
 end
 function M.step(d,c,dt,i,u)
+  d.trimFrom=nil
+  if d.axles then d.axles.audit=nil end
   local t=d.t
   if not t.p[i].turn then M.prepare(t) end
   local factor=clamp(c.grip,.35,1)*(d.condition or 1)^2
@@ -374,6 +377,7 @@ function M.step(d,c,dt,i,u)
   local share=min(1,sqrt(.5*(room+sqrt(room*room+.024))))
   local driveShare=min(1,share+.14*math.exp(-3*max(0,utilization-1))
     *clamp(1-(c.spin or 0)/.09,0,1))
+  local uncutPower=min(d.thrust,ax*driveShare)
   if base and d.axles then
     local cue=t.dash.ffb and t.dash.ffb.estimate
     if not cue or d.wheelShock or abs(cue.kmh-c.v*3.6)>5 or abs(d.steer-cue.steer)>.015
@@ -465,6 +469,7 @@ function M.step(d,c,dt,i,u)
     local prior=sqrt(.5*(r0+sqrt(r0*r0+.024)))+.14*math.exp(-3*max(0,u0-1))*clamp(1-(c.spin or 0)/.09,0,1)
     if min(g,power/d.thrust)>ax*prior/d.thrust+.002 then Practice.touch(d.practice,c.s*t.length) end
   end
+  local uncapped=g
   if g>power/d.thrust then d.filter='combined' end
   g=min(g,power/d.thrust)
   if d.axles then
@@ -480,10 +485,31 @@ function M.step(d,c,dt,i,u)
   end
   -- Filter ordinary requests in seconds, before the independent emergency,
   -- spin, lock, pit and end-of-stint guards. Never overlap the two pedals.
+  -- Hold the plan fixed and remove the final drive cap correction,
+  -- re-opening damping and explicit brake release for one command only.
+  local audit
+  if d.axles and d.tyres and d.axles.front and dt>0 and dt<=.12 and not d.locked and not d.urgent then
+    local a=d.axles
+    audit=d.auditBuffer or {}
+    d.auditBuffer=audit
+    audit.dt,audit.gas,audit.brake,audit.out=dt,0,0,nil
+    audit.front,audit.rear=a.front<a.rear,a.rear<a.front
+    audit.soft,audit.reopen=(a.soft or 0)>0,a.corrected
+  end
   if b>0 then
     local tau=reserve< -3 and .018 or d.brake<.035 and .045 or .105
+    if audit then
+      local alt=d.trimFrom and abs(b-d.force052/d.stopping)<1e-6 and d.trimFrom or b
+      audit.brake=min(brake/d.stopping,d.brake+(alt-d.brake)*(1-math.exp(-dt/tau)))
+    end
     b=min(brake/d.stopping,d.brake+(b-d.brake)*(1-math.exp(-dt/tau)))
   elseif g>0 then
+    if audit then
+      local cap=max(uncutPower,power)/d.thrust
+      local alt=min(uncapped,cap)
+      audit.gas=min(cap,d.gas+(alt-d.gas)*(1-math.exp(-dt/(alt<d.gas and .045 or .095))))
+      if audit.gas>.998 and cap>=1 then audit.gas=1 end
+    end
     local tau=g<d.gas and .045 or .095
     g=min(power/d.thrust,d.gas+(g-d.gas)*(1-math.exp(-dt/tau)))
     if g>.998 and power>=d.thrust then g=1 end
@@ -491,6 +517,7 @@ function M.step(d,c,dt,i,u)
     b=d.brake*math.exp(-dt/.055)
     if b<.012 then b=0 end
   end
+  if audit then audit.plannedGas,audit.plannedBrake=g,b end
   -- Sustained outward motion despite turning in, together with tyre
   -- stress, calls for unloading. A parallel wide line does not.
   local push=clamp(((d.diverging or 0)-.5)/2,0,1)*clamp((d.slip-1.02)/.42,0,1)
@@ -517,6 +544,9 @@ function M.step(d,c,dt,i,u)
   end
   if c.pit then
     g,b,why=min(g,max(0,(12-c.v)*.4)),max(b,clamp((c.v-12)*.3,0,.8)),'pit'
+  end
+  if audit and audit.plannedGas==g and audit.plannedBrake==b and not c.pit and c.v>=5 then
+    d.axles.audit=audit
   end
   d.reserve,d.engine,d.coast=reserve,engine,loss+engine
   d.limit,d.plannedLimit,d.risk=why,t.policy,t.p[i].risk

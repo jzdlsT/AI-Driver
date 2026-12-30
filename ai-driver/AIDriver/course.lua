@@ -71,12 +71,13 @@ function C.observe(a,f)
 end
 function C.survey(m)
   local rows=m.survey or {}
+  local gaps,ready={},0
   for i=0,m.n-1 do
     local a=m.rows[i]
     -- A transient merge cannot vote for a straight or invalidate the rest.
     local p=rows[i] or {n=0,g=0,b=0,brake=0,steer=0,vIn=0,vOut=0}
     rows[i]=p
-    if a and a.n>=3 and a.vIn and a.vOut and not a.badLine then
+    if p.n<3 and a and a.n>=3 and a.vIn and a.vOut and not a.badLine then
       for _,k in ipairs({'g','b','brake','steer'}) do
         p[k]=p[k]+a[k]/a.n
       end
@@ -87,58 +88,79 @@ function C.survey(m)
       p.vIn=p.vIn+(a.vIn-p.vIn)/p.n
       p.vOut=p.vOut+(a.vOut-p.vOut)/p.n
     end
+    if p.n>=3 then ready=ready+1
+    else
+      local why=not a and 'absent' or a.badLine and 'merge' or a.n<3 and 'short' or 'speed'
+      gaps[#gaps+1]=('%d:%d:%s'):format(i,p.n,why)
+    end
   end
+  -- Freeze each cell at three clean passes. New observations can fill
+  -- holes but cannot move the gates of an ongoing A-B-A comparison.
   m.survey=rows
-  for i=0,m.n-1 do if rows[i].n<3 then return end end
-  return true
+  m.coverChanged=m.covered~=ready
+  m.covered=ready
+  if m.log then
+    m.log(('survey ready=%d/%d missing=%d cells=%s'):format(ready,m.n,#gaps,table.concat(gaps,',',1,min(10,#gaps))))
+  end
+  if ready==m.n then return true end
 end
-function C.discover(m)
+function C.discover(m,partial)
   local g,n=m.grid,m.n
   local e,t=g.edge,g.track
   local phases,loaded={},{}
   for i=0,n-1 do
     local a=(m.survey or m.rows)[i]
-    if not a or not a.vIn or not a.vOut or a.n<3 then return end
-    local mean=(a.vIn+a.vOut)*.5
-    local arc,signed=0,0
-    for j=math.ceil(e[i]/g.step),math.ceil(e[i+1]/g.step)-1 do
-      local k=t.p[j%t.n].k
-      arc=arc+abs(k)*g.step
-      signed=signed+k*g.step
+    if not a or not a.vIn or not a.vOut or a.n<3 then
+      if not partial then return end
+      phases[i]={gap=true}
+    else
+      local mean=(a.vIn+a.vOut)*.5
+      local arc,signed=0,0
+      for j=math.ceil(e[i]/g.step),math.ceil(e[i+1]/g.step)-1 do
+        local k=t.p[j%t.n].k
+        arc=arc+abs(k)*g.step
+        signed=signed+k*g.step
+      end
+      local load=arc*mean*mean/(e[i+1]-e[i])
+      -- A car can accelerate on a shallow arc. Use the measured unloading
+      -- rather than treating every non-zero reference curvature as a corner.
+      local free=a.g/a.n>.72 and a.b/a.n<.025 and a.steer/a.n<.06
+        and (a.longest or 0)>.55*(e[i+1]-e[i])
+      -- A straight upshift may interrupt drive briefly without starting a new
+      -- steering manoeuvre. Only bridge it in a nearly straight, powered cell.
+      local aligned=free and arc<.04 and a.steer/a.n<.015 and a.g/a.n>.9 and a.b/a.n<.01
+      local elapsed=(e[i+1]-e[i])/max(5,mean)
+      local bend=not free and arc>.055 and (load>2 or a.steer/a.n>.035)
+      phases[i]={bend=bend,dir=signed>=0 and 1 or -1,load=load,
+        seconds=aligned and elapsed or a.duration or 0,brake=a.brake/a.n>.045,
+        prefix=aligned and elapsed or a.prefix or 0,suffix=aligned and elapsed or a.suffix or 0,
+        continuous=aligned or ((a.longest or 0)>.9*(e[i+1]-e[i]) and (a.prefix or 0)>0 and (a.suffix or 0)>0)}
+      if bend then loaded[#loaded+1]=i end
     end
-    local load=arc*mean*mean/(e[i+1]-e[i])
-    -- A car can accelerate on a shallow arc. Use the measured unloading
-    -- rather than treating every non-zero reference curvature as a corner.
-    local free=a.g/a.n>.72 and a.b/a.n<.025 and a.steer/a.n<.06
-      and (a.longest or 0)>.55*(e[i+1]-e[i])
-    -- A straight upshift may interrupt drive briefly without starting a new
-    -- steering manoeuvre. Only bridge it in a nearly straight, powered cell.
-    local aligned=free and arc<.04 and a.steer/a.n<.015 and a.g/a.n>.9 and a.b/a.n<.01
-    local elapsed=(e[i+1]-e[i])/max(5,mean)
-    local bend=not free and arc>.055 and (load>2 or a.steer/a.n>.035)
-    phases[i]={bend=bend,dir=signed>=0 and 1 or -1,load=load,
-      seconds=aligned and elapsed or a.duration or 0,brake=a.brake/a.n>.045,
-      prefix=aligned and elapsed or a.prefix or 0,suffix=aligned and elapsed or a.suffix or 0,
-      continuous=aligned or ((a.longest or 0)>.9*(e[i+1]-e[i]) and (a.prefix or 0)>0 and (a.suffix or 0)>0)}
-    if bend then loaded[#loaded+1]=i end
   end
   if #loaded==0 then return {} end
   local cuts={}
   for j,from in ipairs(loaded) do
     local to=loaded[j%#loaded+1]
     if to<=from then to=to+n end
-    local gate=to-1
-    while gate>from+1 and phases[(gate-1)%n].brake do gate=gate-1 end
-    local free,run=0,phases[from].suffix
-    for k=from+1,to-1 do
-      local p=phases[k%n]
-      free=max(free,run+p.prefix,p.seconds)
-      run=p.continuous and run+p.seconds or p.suffix
+    -- Both bends and the whole separating straight must be known.
+    local known=true
+    for k=from+1,to-1 do if phases[k%n].gap then known=false break end end
+    if known then
+      local gate=to-1
+      while gate>from+1 and phases[(gate-1)%n].brake do gate=gate-1 end
+      local free,run=0,phases[from].suffix
+      for k=from+1,to-1 do
+        local p=phases[k%n]
+        free=max(free,run+p.prefix,p.seconds)
+        run=p.continuous and run+p.seconds or p.suffix
+      end
+      free=max(free,run+phases[to%n].prefix)
+      -- A kink, a brief lift, or a brake in the transition cannot split a group.
+      if to-from>=2 and free>=1.45 then cuts[#cuts+1]=gate%n end
     end
-    free=max(free,run+phases[to%n].prefix)
-    -- A kink, a brief lift, or a brake in the transition cannot split a group.
-    if to-from>=2 and free>=1.45 then cuts[#cuts+1]=gate%n end
   end
+  if partial and #cuts<2 then return {} end
   if #cuts==0 then
     -- No independent reset anywhere: compare as one continuous complex.
     cuts[1]=(loaded[1]-1)%n
@@ -153,6 +175,7 @@ function C.discover(m)
     local point
     for k=first,after-1 do
       local p=phases[k%n]
+      if p.gap then a.incomplete=true break end
       if p.bend then
         if not point or point.sign~=p.dir or k>point.last+1 then
           point={first=k,sign=p.dir,peak=k,load=p.load}
@@ -162,7 +185,7 @@ function C.discover(m)
         if p.load>point.load then point.peak,point.load=k,p.load end
       end
     end
-    if #a.anchors>0 and after-first>=2 then
+    if not a.incomplete and #a.anchors>0 and after-first>=2 then
       a.start=e[first]
       a.span=e[after%n]+(after>=n and g.len or 0)-a.start
       groups[#groups+1]=a

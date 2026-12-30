@@ -6,6 +6,7 @@ local abs,min,max,sqrt=math.abs,math.min,math.max,math.sqrt
 local function clip(v,a,b) return min(b,max(a,v)) end
 local function finite(n) return type(n)=='number' and abs(n)<math.huge end
 function M.clear(a)
+  a.requestGas,a.requestBrake,a.audit=nil,nil,nil
   a.first,a.last,a.gear,a.brakeError=nil,nil,nil,nil
   a.transfer,a.conf,a.surge,a.ax,a.drop=0,0,0,0,0
   a.front,a.rear,a.delta,a.soft=nil,nil,nil,nil
@@ -125,5 +126,23 @@ function M.pedal(a,g,now,dt,loaded)
     return now+(g-now)*(1-.48*a.noise*min(1,(1-g)*4))
   end
   return g
+end
+-- Diagnostic only. Count a one-step counterfactual only when the final
+-- actuator path agrees with the audited request. Never feed it back.
+function M.account(t,a,g,b)
+  local z=a.audit
+  a.audit=nil
+  if not z or not z.out or abs(z.out-g)>.00001 or abs(z.stop-b)>.00001 then return end
+  local dt=z.dt
+  t.audited=t.audited+dt
+  if z.front then t.frontTime=t.frontTime+dt end
+  if z.rear then t.rearTime=t.rearTime+dt end
+  if z.soft then t.softTime=t.softTime+dt end
+  local dg,db=z.gas-g,z.brake-b
+  if dg>.001 then
+    t.gTime,t.gArea=t.gTime+dt,t.gArea+dt*dg
+    if z.reopen then t.reopenTime=t.reopenTime+dt end
+  end
+  if db>.001 then t.bTime,t.bArea=t.bTime+dt,t.bArea+dt*db end
 end
 return M

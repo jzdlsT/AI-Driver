@@ -3,14 +3,14 @@ local P={}
 local min,max,abs,floor=math.min,math.max,math.abs,math.floor
 local function clamp(x,a,b) return max(a,min(x,b)) end
 local function ink(r,g,b,a) return rgbm(r/255,g/255,b/255,a or 1) end
-local bg=ink(12,19,28,.97)
-local card,track,edge=ink(24,34,47),ink(45,59,75),ink(48,65,79)
-local light,dim=ink(243,247,252),ink(177,195,210)
-local mint,navy=ink(81,233,201),ink(5,36,38)
+local bg=ink(16,20,25,.985)
+local card,track,edge=ink(31,38,47),ink(48,57,68),ink(51,58,67)
+local light,dim=ink(243,247,252),ink(171,184,198)
+local mint,navy=ink(195,249,81),ink(19,29,10)
 local alert,red,blue=ink(255,196,102),ink(255,117,115),ink(127,189,255)
 local font='Microsoft YaHei UI:@System'
 local bold=font..';Weight=Bold'
-local number='Segoe UI:@System;Weight=Bold'
+local number='Bahnschrift:@System;Weight=Bold'
 local function box(x,y,w,h,c,r)
   if w>0 and h>0 then ui.drawRectFilled(vec2(x,y),vec2(x+w,y+h),c,r or 0) end
 end
@@ -113,6 +113,7 @@ local function timing(v,x,y,w,h,f)
   end
 end
 local function hero(v,x,y,w,h,f)
+  box(x,y+3,w,h-6,card,7)
   local tall=h>=f*4
   local hn=tall and h*.69 or h
   local px=min(f*2.95,hn*.86)
@@ -121,7 +122,7 @@ local function hero(v,x,y,w,h,f)
   box(x+w*.685,y+hn*.17,1,hn*.66,edge)
   text(x+w*.71,y,w*.29,hn,v.gear==0 and 'N' or v.gear<0 and 'R' or v.gear,px*.87,mint,0,number)
   if tall then
-    text(x,y+hn,w,h-hn,v.assists,f-2,dim)
+    text(x+9,y+hn-3,w-18,h-hn,v.assists,f-2,dim,0)
   end
 end
 local function actions(v,out,x,y,w,h,f,testing)
@@ -236,33 +237,58 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
     end
   end
-  if p.page=='benchmark' then
-    local b=v.benchmark
-    section('版本测试指标',b and (b.live and b.state or '上次 · '..b.state) or '离线单车')
-    if not v.testing then
-      text(x,y,w,r,v.active and '先完成当前驾驶' or '当前车与赛道 · 独立冷启动',f-1,dim)
-      y=y+r
-      text(x,y,w,r,'出场圈不计 · 无效圈计入',f-1,dim)
-      y=y+r
+  if p.page=='benchmark' or p.page=='history' then
+    local history=p.page=='history'
+    local b=history and v.previousTest or (not history and v.testing and v.benchmark or nil)
+    if history then
+      section('上次测试',b and ('上次 · '..b.state) or '无记录')
+    elseif v.testing then
+      section('本次测试',b and b.state or '准备中')
+    else
+      section('测试准备',v.active and '请先收车' or '待开始')
     end
-    if b then
-      thin(x,y,w) y=y+gap
+    if not history and not v.testing then
+      local h=r*1.8
+      box(x,y,w,h,card,7)
+      box(x,y+7,3,h-14,mint,1)
+      text(x+12,y,w*.65-12,h*.54,v.carName or '当前车辆',f+1,light,-1,bold)
+      text(x+12,y+h*.48,w*.65-12,h*.46,v.layoutName or '当前赛道',f-2,dim)
+      text(x+w*.65,y,w*.35-10,h,'30 圈',f+3,mint,1,bold)
+      y=y+h+gap
+      row('测试版本',v.testVersion or '—')
+      row('学习起点','独立冷启动')
+      row('计时检查点','1 / 5 / 10 / 30')
+      row('出场圈','不计入')
+      row('无效圈','计入尝试')
+      row('完成后','收车回房')
+    elseif b then
       local car,layout=b.title:match('^[^:]*:([^:]+):([^:]+)')
       if car then
-        text(x,y,w,r,car,f-1,light) y=y+r
-        text(x,y,w,r,layout,f-1,dim) y=y+r
+        text(x,y,w,r*.78,car..'   /   '..layout,f-2,dim) y=y+r*.78
       end
+      local done,total=b.rows:match('计时尝试|(%d+) / (%d+)')
+      if done and tonumber(total)>0 then
+        box(x,y+3,w,4,track,2)
+        box(x,y+3,w*clamp(tonumber(done)/tonumber(total),0,1),4,history and blue or mint,2)
+        y=y+gap+8
+      end
+      local function stat(title,value,c)
+        local h=1.6*r
+        box(x,y,w,h,card,6)
+        text(x+10,y,w-20,h*.4,title,f-2,dim)
+        text(x+10,y+h*.35,w-20,h*.6,value,f*1.55,c,-1,number)
+        y=y+h+gap
+      end
+      stat(history and '历史最快' or '本次最快',b.rows:match('有效最快|([^\n]+)') or '—',history and blue or mint)
       for key,value in b.rows:gmatch('([^|\n]+)|([^\n]+)') do
-        if key=='有效最快' or key=='保护 / 重复' or key=='走线可比 / 胜' then
+        if key=='保护 / 重复' or key=='走线可比 / 胜' or key=='同档上次' then
           thin(x,y,w) y=y+gap
         end
-        row(key,value,value=='无效' and alert or key=='有效最快' and mint or light)
+        if key~='有效最快' then row(key,value,value=='无效' and alert or light) end
       end
     else
-      row('检查点','1 / 5 / 10 / 30')
-      row('稳定性','连续五圈')
-      row('诊断','保护与走线')
-      row('完成后','收车回房')
+      text(x,y,w,r,history and '暂无历史测试' or '等待出场',f,dim)
+      y=y+r
     end
   elseif p.page=='slot' then
     section('调校存档','独立保存')
@@ -372,10 +398,9 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     for i,pair in ipairs(modes) do
       local on=v.mode==pair[1]
       if button('mode_'..pair[1],x+(i-1)*(bw+4),y,bw,r,pair[2],f-1,
-        on and ink(24,66,68) or card,on and mint or dim) then out.mode=pair[1] end
+        on and ink(47,61,36) or card,on and mint or dim) then out.mode=pair[1] end
     end
     y=y+r+gap
-    pick('benchmark','版本测试指标','30 圈')
     pick('slot','调校存档',('%02d'):format(v.slot))
     thin(x,y,w) y=y+gap
     if v.training then
@@ -389,7 +414,6 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       pedals(v,x,y,w,5.55*f,f) y=y+5.7*f
     end
   else
-    if v.testing then pick('benchmark','版本测试指标','查看实时') end
     local title='有效圈  '..tostring(v.valid)
     local caption=v.learning
     if v.training then
@@ -441,7 +465,8 @@ function P.draw(v,prefs)
   local zoom=prefs.zoom or 0
   local p=P.layout(width,height,zoom)
   if prefs.running~=v.active or prefs.pending~=v.pending then prefs.page=v.testing and 'benchmark' or 'main' end
-  prefs.running,prefs.pending=v.active,v.pending
+  if prefs.testing and not v.testing and not v.active and v.previousTest and v.previousTest.state=='完成' then prefs.page='history' end
+  prefs.running,prefs.pending,prefs.testing=v.active,v.pending,v.testing
   p.page=prefs.page or 'main'
   local x,y=origin.x+p.pad,origin.y
   local f,w=p.f,p.col-2*p.pad
@@ -450,26 +475,46 @@ function P.draw(v,prefs)
   local key=min(w*.15,52)
   local menu=min(w*.24,78)
   local cut=x+w-menu-2*key-8
-  local hue=v.active and mint or alert
-  ui.drawCircleFilled(vec2(x+5,y+h*.5),4,hue,20)
-  text(x+17,y,cut-x-22,h,v.status,f,hue,-1,bold)
+  local hue=v.active and ink(86,230,162) or alert
+  for i=0,2 do
+    ui.drawLine(vec2(x+2+i*6,y+h*.5+6),vec2(x+7+i*6,y+h*.5-6),i==2 and light or mint,3)
+  end
+  text(x+27,y,cut-x-31,h,v.status,f,hue,-1,bold)
   local down=button('smaller',cut,y+4,key-2,h-8,'A−',f-1,card,dim)
   local up=button('larger',cut+key,y+4,key-2,h-8,'A+',f-1,card,light)
   if down or up then out.zoom=clamp(zoom+(up and 2 or -2),-6,8) end
   if button('more',x+w-menu,y+4,menu,h-8,p.page=='main' and '更多' or '返回',f-1,card,mint) then
     out.page=p.page=='main' and 'more' or 'main'
   end
-  y=y+h+3
-  thin(x,y,w)
-  hero(v,x,y,w,p.hero,f)
-  y=y+p.hero+4
-  actions(v,out,x,y,w,p.action,f,p.page=='benchmark')
+  y=y+h+2
+  local nav=height>=160 and clamp(floor(height*.073),26,44) or 0
+  local keys={'main','benchmark','history'}
+  if nav>0 then
+    for i,title in ipairs({'驾驶','测试','历史'}) do
+      local l=x+(i-1)*w/3
+      local on=p.page==keys[i]
+      if hit('tab_'..keys[i],l,y,w/3,nav) then out.page=keys[i] end
+      text(l,y-1,w/3,nav,title,f-1,on and mint or dim,0,bold)
+      box(l,y+nav-2,w/3,on and 2 or 1,on and mint or edge)
+    end
+  end
+  y=y+nav+3
+  local ready=not v.active and not v.pending and not v.waiting
+  if p.wide or not ready or (p.page~='benchmark' and p.page~='history') then
+    local hh=max(0,min(p.hero,origin.y+height-y-p.action-56))
+    if hh>=40 then hero(v,x,y,w,hh,f) y=y+hh+4 end
+  end
+  if p.page=='history' and ready then
+    if button('to_test',x,y,w,p.action,'返回本次测试',f,card,light) then out.page='benchmark' end
+  else
+    actions(v,out,x,y,w,p.action,f,p.page=='benchmark')
+  end
   y=y+p.action+p.pad*.63
   local sx,sy,sw=origin.x,y,width
   if p.wide then
     box(origin.x+p.col,origin.y+10,1,height-20,edge)
     sx,sy,sw=origin.x+p.col+1,origin.y+5,width-p.col-1
-    local remaining=origin.y+height-y-8
+    local remaining=max(0,origin.y+height-y-8)
     local r=min(remaining/3,2.1*f)
     if r<f*1.23 then
       readouts(v,x,y,w,remaining,f)

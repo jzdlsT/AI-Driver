@@ -17,14 +17,20 @@ local function save(m)
   end
   if #parts<=256 then m.book.groups=table.concat(parts) end
 end
-local function init(m)
-  local groups=Course.discover(m)
-  m.survey=nil
-  if not groups then return end
+local function init(m,complete)
+  local groups=Course.discover(m,not complete)
+  if not groups or (#groups==0 and not complete) then return end
+  if complete then m.survey=nil end
+  local previous={}
+  for _,g in ipairs(m.groups or {}) do previous[g.first]=g end
+  for i,g in ipairs(groups) do
+    local old=previous[g.first]
+    if old and old.last==g.last then groups[i]=old end
+  end
   m.groups=groups
   local raw=m.book and m.book.groups
   for _,g in ipairs(groups) do
-    if type(raw)=='string' then
+    if not previous[g.first] and type(raw)=='string' then
       for i,j,h in raw:gmatch('(%d+),(%d+),(%d+);') do
         h=tonumber(h)
         if tonumber(i)==g.first and tonumber(j)==g.last and h>=1 and h<=4 then g.hint=h end
@@ -215,8 +221,10 @@ local function evaluate(z,c)
   local entry=max(0,b.v-(a.v+c.v)*.5)*a.time/max(5,a.v)
   local margin=max(.015,abs(a.time-c.time)*.5)
   local dv=b.exit-(a.exit+c.exit)*.5
-  local ok=gain>margin+entry and dv>=-.4 and abs(b.at-(a.at+c.at)*.5)<.75
-  return ok and 'win' or 'hold',gain,dv,margin
+  local lateral=abs(b.at-(a.at+c.at)*.5)
+  local reason=gain<=margin and 'noise' or gain<=margin+entry and 'entry'
+    or dv<-.4 and 'exit' or lateral>=.75 and 'position' or nil
+  return reason and 'hold' or 'win',gain,dv,margin,nil,reason,entry,lateral
 end
 G.evaluate=evaluate
 
@@ -224,7 +232,11 @@ G.evaluate=evaluate
 -- cannot veto a path. An unobserved intervention casts no vote.
 local function score(m,z,r)
   local g=z.group
-  local result,gain,dv,noise,cause=evaluate(z,r)
+  local result,gain,dv,noise,cause,veto,entry,lateral=evaluate(z,r)
+  if gain then
+    m.log(('decision group=%d result=%s veto=%s entryCost=%.4f lateral=%.3f net=%.4f exitDelta=%.3f'):format(
+      g.id,result,veto or '-',entry,lateral,gain-noise-entry,dv))
+  end
   z.misses=cause and (z.misses or 0)+1 or 0
   if gain then
     g.compared=true
@@ -383,7 +395,10 @@ end
 function G.cross(m,remaining,partial)
   if partial then G.cancel(m) return end
   m.round=(m.round or 0)+1
-  if not m.groups and Course.survey(m) then init(m) end
+  if not m.groups or m.survey then
+    local complete=Course.survey(m)
+    if complete or m.coverChanged and m.covered>=3 then init(m,complete) end
+  end
   if not m.groups then return end
   Course.review(m)
   local z=m.route

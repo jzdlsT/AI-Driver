@@ -77,18 +77,24 @@ local function frame(x,y,z,page,action,file)
   openFrame(x,y,action,file)
   local ans=panel.draw(v,{zoom=z,page=page,running=v.active,pending=v.pending})
   closeFrame()
-  local button=assert(hits[v.active and '##ad_manual' or page=='benchmark' and '##ad_bench_start' or '##ad_start'])
+  local button=assert(hits[v.active and '##ad_manual' or page=='benchmark' and '##ad_bench_start' or page=='history' and '##ad_to_test' or '##ad_start'])
   assert(button.bottom<=height and button.top>=0)
   return ans
 end
 local function grid()
   for _,sz in ipairs({{276,238},{300,370},{344,490},{366,518},{520,700},{603,340},{604,238},{604,340},{720,390},{970,520}}) do
     for _,z in ipairs({-6,0,8}) do
-      for _,page in ipairs({'main','more','slot','policy','benchmark'}) do frame(sz[1],sz[2],z,page) end
+      for _,page in ipairs({'main','more','slot','policy','benchmark','history'}) do frame(sz[1],sz[2],z,page) end
     end
   end
 end
+v.carName,v.layoutName,v.testVersion='Abarth 500','Zandvoort','0.7.1'
+v.previousTest={title='lab051:abarth500:ks_zandvoort:SM',state='中断',rows='计时尝试|9 / 30\n有效最快|2:02.748'}
 grid()
+frame(362,516,0,'benchmark',nil,'prepare')
+assert(not labels['2:02.748'] and labels['测试准备'])
+frame(362,516,0,'history',nil,'history')
+assert(labels['2:02.748'] and not labels['开始测试 · 30 圈'])
 frame(362,516,0,'main',nil,'ready')
 assert(frame(362,516,0,'main','mode_key').mode=='key')
 assert(frame(362,516,0,'slot','slot_9').slot==9)
@@ -117,9 +123,17 @@ frame(455,626,2,'main',nil,'large')
 assert(frame(276,238,8,'main','manual').act=='manual')
 assert(frame(362,516,0,'more','stop').act=='finish')
 assert(frame(730,382,0,'main','finish').act=='toggle')
+v.testing=true
+v.benchmark={title='lab051:current:test_track:SM',state='进行中',rows='计时尝试|2 / 30\n有效最快|2:20.001'}
+for _,page in ipairs({'benchmark','history'}) do
+  assert(frame(276,238,8,page,'manual').act=='manual')
+  assert(labels[page=='history' and '2:02.748' or '2:20.001'])
+  assert(not labels[page=='history' and '2:20.001' or '2:02.748'])
+end
+v.testing=false
 v.finishing=true
 assert(frame(276,238,8,'more','manual').act=='manual' and not hits['##ad_finish'])
-print('450 size, state and zoom combinations passed')
+print('540 size, state and zoom combinations passed')
 
 -- Exercise the real UI adapter, authority transitions and persisted settings.
 local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,isWindowForeground=true,
@@ -228,8 +242,8 @@ print('PASS seamless stationary brake hold, cancellation, timeout, device remap 
 interact('manual')
 interact('lock')
 interact()
-assert(labels['版本测试指标'])
-interact('benchmark')
+assert(labels['测试'])
+interact('tab_benchmark')
 interact()
 assert(labels['开始测试 · 30 圈'])
 game.isOnlineRace=true
@@ -253,7 +267,13 @@ assert(table.concat(logs,' '):find('policy=self trainingGoal=30',1,true))
 interact('manual')
 interact()
 assert(last.state=='中断' and labels['无感交接'] and pref.goal==0)
-interact('benchmark')
+interact('tab_benchmark')
 interact()
-assert(labels['上次 · 中断'])
+assert(labels['测试准备'] and not labels['上次 · 中断'] and not labels['计时尝试'])
+interact('tab_history')
+interact()
+assert(labels['上次 · 中断'] and not labels['开始测试 · 30 圈'])
+interact('to_test')
+interact()
+assert(labels['开始测试 · 30 圈'] and not labels['计时尝试'])
 print('PASS version test launch, online and brake exclusions, stop and restore')
