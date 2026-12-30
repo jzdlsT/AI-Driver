@@ -253,7 +253,23 @@ function R.build(length, sample, vehicle, plan)
     assert(d>0.1 and d<18 and dist(p,b)<10,'Discontinuous track spline')
   end
   local t={n=n,step=length/n,length=length,vehicle=vehicle}
-  t.p,t.line=choose({n=n,vehicle=vehicle or {}},raw,measure,plan)
+  if vehicle and vehicle.referenceOnly then
+    -- Preserve the supplied spline itself, including legal kerb use.
+    -- Never clamp it to the optimised corridor or import a speed trace.
+    local margin=math.huge
+    for i=0,n-1 do
+      local p=raw[i]
+      assert(p.l>0 and p.r>0 and p.l<100 and p.r<100,'Missing or invalid track edges')
+      local half=vehicle.halfWidth or 1
+      p.offset,p.freeLo,p.freeHi=0,min(0,half-p.l),max(0,p.r-half)
+      margin=min(margin,p.l-half,p.r-half)
+    end
+    assert(measure(raw,n),'Invalid reference spline')
+    t.p,t.line=raw,{reference=true,candidates=1,weight=0,time=0,mean=0,peak=0,margin=margin}
+    t.fixedLine=true
+  else
+    t.p,t.line=choose({n=n,vehicle=vehicle or {}},raw,measure,plan)
+  end
   -- Keep cross-session pace and risks specific to this discretized path.
   local id=n
   for i=0,n-1 do

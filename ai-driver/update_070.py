@@ -1,6 +1,6 @@
 """Offline one-step update from 0.6.9 or 0.6.9.1. AC must be closed."""
 import argparse
-from package_app import AC, FILES_069, FILES, REL
+from package_app import AC, FILES_069, FILES_0711 as FILES, REL
 from update_030 import upgrade
 
 

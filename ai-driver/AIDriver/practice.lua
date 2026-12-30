@@ -358,7 +358,7 @@ function P.cross(m,remaining,partial)
     end
     if c.pending or c.probe then nextCount=nextCount+1 end
   end
-  Line.cross(m,remaining,partial)
+  if not (m.grid and m.grid.track.fixedLine) then Line.cross(m,remaining,partial) end
   Lift.cross(m,remaining,partial,window)
   if m.route or m.lift then
     nextCount=0
@@ -367,7 +367,7 @@ function P.cross(m,remaining,partial)
   m.tail,m.rows=m.rows,{}
   if partial then m.tail=nil end
   if not partial then m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0 end
-  if not partial and not m.route and not m.lift and (not m.grid or m.groups and not m.survey and m.round>=7) and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
+  if not partial and not m.route and not m.lift and (not m.grid or m.grid.track.fixedLine or m.groups and not m.survey and m.round>=7) and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
     P.abort(m)
     m.searching=false
     nextCount=0

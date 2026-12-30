@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from package_app import FILES, HERE, REL
+from package_app import FILES_0711 as FILES, HERE, REL
 from update_022 import package_files
 from update_0711 import update
 
@@ -48,7 +48,6 @@ class Update0711(unittest.TestCase):
         self.assertEqual(self.snapshot(),{**self.old,**self.extra})
 
     def test_modules_and_controls(self):
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
         self.assertEqual(set(self.old),set(self.new))
         self.assertEqual({n for n in self.old if self.new[n]!=self.old[n]},
                          {'manifest.ini','AIDriver.lua','benchmark.lua','panel.lua'})

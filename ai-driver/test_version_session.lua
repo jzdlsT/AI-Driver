@@ -1,4 +1,10 @@
 -- Isolated synthetic circuit. Exercise the full game-side callback path.
+local ref=arg[1]=='A'
+if ref then
+  package.path='./AIDriver/?.lua;'..package.path
+  local p=require('./protocol')
+  p.select=function() return p.modes[1] end
+end
 local chase=arg[1]=='chase'
 local starts,passes,ends,normal=0,0,0,0
 local report
@@ -25,8 +31,15 @@ learningFixture={tick=function() end,setup=function(api,sim)
     sink(msg)
   end
 end}
-arg={'compare','wide','high','self','summary','31'}
+arg={'compare','wide','high','self','summary',ref and '41' or '31'}
 dofile('test_loop_050.lua')
+if ref then
+  assert(starts==1 and passes==40 and ends==1 and normal==0)
+  assert(report.state=='完成' and report.rows:find('40 / 40') and report.rows:find('已保存 #'))
+  assert(report.rows:find('已试 / 总弯组|0 /'))
+  print('PASS integrated reference 40, saved and isolated')
+  return
+end
 assert(starts==1 and passes==30 and ends==1 and normal==0)
 assert(report.state=='完成' and report.rows:find('30 / 30') and not report.rows:find('不作对照'))
 assert(report.rows:find('已试 / 总弯组|2 / 2') and report.rows:find('可比弯组 / 形状数|2 / 4'))

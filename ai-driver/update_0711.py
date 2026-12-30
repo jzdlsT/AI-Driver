@@ -1,6 +1,6 @@
 """Verify the local plugin before upgrading or restoring 0.7.1."""
 import argparse
-from package_app import AC, FILES
+from package_app import AC, FILES_0711 as FILES
 from update_030 import upgrade
 
 

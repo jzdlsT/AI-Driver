@@ -132,7 +132,7 @@ local function actions(v,out,x,y,w,h,f,testing)
     elseif v.testBlock then
       box(x,y,w,h,card,6)
       text(x+4,y,w-8,h,v.testBlock=='请切驾驶视角' and '切到座舱或跟车视角' or '点击游戏窗口后再开始',f,alert,0,bold)
-    elseif button('bench_start',x,y,w,h,'开始测试 · 30 圈',f,mint,navy) then out.act='benchmark' end
+    elseif button('bench_start',x,y,w,h,'开始测试 · '..(v.budget or 30)..' 圈',f,mint,navy) then out.act='benchmark' end
     return
   end
   if v.waiting or v.active then
@@ -256,15 +256,23 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       box(x,y+7,3,h-14,mint,1)
       text(x+12,y,w*.65-12,h*.54,v.carName or '当前车辆',f+1,light,-1,bold)
       text(x+12,y+h*.48,w*.65-12,h*.46,v.layoutName or '当前赛道',f-2,dim)
-      text(x+w*.65,y,w*.35-10,h,'30 圈',f+3,mint,1,bold)
+      text(x+w*.65,y,w*.35-10,h,(v.budget or 30)..' 圈',f+3,mint,1,bold)
       y=y+h+gap
+      if v.spec then
+        if button('spec',x,y,w,r,v.spec..'   › 切换',f,card,mint) then out.choice=(v.choice or 1)%6+1 end
+        y=y+r+gap
+        row('游戏胎损',v.wearLabel)
+        if v.canLock or v.lockWear then switch('lockWear','仅本测试锁磨损里程',v.lockWear) end
+        row('遥测归档',v.archiveLabel)
+      end
       row('测试版本',v.testVersion or '—')
-      row('学习起点','独立冷启动')
-      row('计时检查点','1 / 5 / 10 / 30')
+      row('学习起点',v.paired and '冻结 A 组快照' or '独立冷启动')
+      row('计时检查点',v.budget==10 and '1 / 5 / 10' or '1 / 5 / 10 / '..(v.budget or 30))
       row('出场圈','不计入')
       row('无效圈','计入尝试')
       row('完成后','收车回房')
     elseif b then
+      if not history and v.archiveLabel then row('遥测归档',v.archiveLabel) end
       local car,layout=b.title:match('^[^:]*:([^:]+):([^:]+)')
       if car then
         text(x,y,w,r*.78,car..'   /   '..layout,f-2,dim) y=y+r*.78
@@ -306,7 +314,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     text(x,y,w,r,'更换车辆调校时可切换存档',f-2,dim) y=y+r
   elseif p.page=='more' then
     stopNow()
-    pick('benchmark','版本测试指标',v.testing and '查看实时' or '30 圈')
+    pick('benchmark','版本测试指标',v.testing and '查看实时' or (v.budget or 30)..' 圈')
     section('驾驶选项',v.binding and '切换键  '..v.binding)
     if not v.active and not v.pending and v.mode=='key' then
       switch('rebind','修改切换键',v.rebind)
@@ -314,6 +322,13 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         ui.setCursor(vec2(x,y+2))
         v.bind()
         y=y+r+8
+      end
+    end
+    if v.archiveLabel then
+      row('遥测归档',v.archiveLabel)
+      if not v.active and not v.pending then
+        if button('manualLog',x,y,w,r,v.manualLog and '停止手动录制' or '录制本人驾驶',f,card,mint) then out.manualLog=true end
+        y=y+r+gap
       end
     end
     if v.observe~=nil and not v.active then switch('observe','下次驾驶记录标定',v.observe) end

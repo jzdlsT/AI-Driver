@@ -1,5 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.7.1.1',budget=30}
+local Protocol=require('./protocol')
+local B={version='0.7.2',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -10,10 +11,20 @@ local function report(b)
   local rows={}
   local function add(k,v) rows[#rows+1]=k..'|'..tostring(v) end
   add('版本',B.version)
-  add('计时尝试',b.n..' / '..B.budget)
+  if b.spec then
+    add('测试方案',b.spec.name)
+    add('胎损',b.wear.failed and '锁定失效' or b.wear.label)
+    if b.wear.active then add('里程写入次数',b.wear.count) end
+    if b.seed then add('车辆快照','#'..b.seed) end
+    if b.outcome then add('快照状态',b.outcome) end
+    if b.pair then add('B2 − B1',b.pair) add('配对圈数',b.pairsClean or 0) end
+  end
+  add('可比 / 时钟缺口圈',b.cleanN..' / '..b.gapLaps)
+  if b.errTime and b.errTime>0 then add('平均横偏',('%.2f m'):format(b.errSum/b.errTime)) end
+  add('计时尝试',b.n..' / '..b.budget)
   add('有效 / 无效',b.valid..' / '..(b.n-b.valid))
   add('有效率',b.n>0 and ('%.1f%%'):format(b.valid*100/b.n) or '—')
-  for _,i in ipairs({1,5,10,B.budget}) do
+  for _,i in ipairs(b.budget==10 and {1,5,10} or {1,5,10,b.budget}) do
     add('第 '..i..' 圈',b.n<i and '—' or b.laps[i] and clock(b.laps[i]) or '无效')
   end
   add('有效最快',clock(b.best))
@@ -40,11 +51,11 @@ local function report(b)
   add('中断 / 采纳',b.aborted..' / '..b.adopted)
   add('出房至并入',b.pitTime and ('%.2f s'):format(b.pitTime) or b.pit and '未并入' or '未从房出发')
   if b.changed then add('条件变动','不作对照') end
-  if b.result=='完成' and b.samples==0 then add('缺少标定','不作对照') end
+  if b.result=='完成' and b.samples==0 and not (b.spec and b.spec.fixed) then add('缺少标定','不作对照') end
   if b.disabled then add('学习中断','不作对照') end
   if b.previous then
     add('同档上次',b.previous.version)
-    add('上次有效圈',b.previous.valid..' / '..B.budget)
+    add('上次有效圈',b.previous.valid..' / '..b.budget)
     add('上次连续五圈',clock(b.previous.five))
     add('上次保护',b.previous.guards)
     add('上次最快',clock(b.previous.best))
@@ -69,19 +80,19 @@ local function report(b)
   return table.concat(rows,'\n')
 end
 function B.new()
-  return {n=0,valid=0,laps={},guards=0,repeats=0,rescue=0,pairs=0,wins=0,
+  return {budget=B.budget,clean={},cleanN=0,gapLaps=0,n=0,valid=0,laps={},guards=0,repeats=0,rescue=0,pairs=0,wins=0,
     command=0,motion=0,pedal=0,released=0,lockSec=0,
     started=0,compared=0,shapes=0,seam=0,sites={},variants={},wrap={},evidence={},
     asked=0,observed=0,idle=0,flat=0,mismatch=0,deferred=0,
     unseen=0,unmatched=0,adopted=0,aborted=0,samples=0,mae=0,result='进行中'}
 end
 function B.open(storage)
-  local ok,db=pcall(storage,{title='',rows='',state='',serial=0},'benchmark1:last:')
+  local ok,db=pcall(storage,{title='',rows='',state='',serial=0,series=''},'benchmark1:last:')
   if ok and db then return db end
 end
 function B.prepare(b,db,storage,profile,condition,pit,log)
   b.db,b.log,b.pit=db,log,pit
-  b.title=profile..' '..condition
+  b.title=profile..' '..(b.condition or condition)..(b.spec and ' '..b.spec.id..(b.seed and '#'..b.seed or '') or '')
   b.id=db and db.serial+1 or 1
   if db then db.serial=b.id end
   local ok,prior=pcall(storage,{best=0,version='',valid=0,five=0,guards=0},'benchmark1:ref:'..b.title)
@@ -90,12 +101,16 @@ function B.prepare(b,db,storage,profile,condition,pit,log)
     if prior.best>0 then b.previous={best=prior.best,version=prior.version,valid=prior.valid,
       five=prior.five>0 and prior.five or nil,guards=prior.guards} end
   end
-  log(('start v=%s run=%d budget=%d cold=1 profile=%s'):format(B.version,b.id,B.budget,b.title))
+  log(('start v=%s run=%d budget=%d cold=%d profile=%s'):format(B.version,b.id,b.budget,b.seed and 0 or 1,b.title))
   B.save(b)
 end
 function B.save(b)
   b.rows=report(b)
-  if b.db then b.db.title,b.db.rows,b.db.state=b.title,b.rows,b.result end
+  if b.db then
+    local series={}
+    for i=1,b.n do series[i]=tostring(b.laps[i] or 0)..(b.clean[i] and '' or '*') end
+    b.db.title,b.db.rows,b.db.state,b.db.series=b.title,b.rows,b.result,table.concat(series,',')
+  end
 end
 function B.note(b,msg)
   if not b or b.result~='进行中' then return end
@@ -151,8 +166,13 @@ function B.grip(b,t)
   r.pit=r.pit+(t.suggest and 1 or 0)
   r.n,r.err=r.n+t.stats.n,r.err+(t.stats.err or 0)*t.stats.n
 end
-function B.lap(b,number,ms,timed,rescue,model)
-  if b.result~='进行中' or number~=b.n+1 or number>B.budget then return end
+function B.lap(b,number,ms,timed,rescue,model,eligible)
+  if b.result~='进行中' or number~=b.n+1 or number>b.budget then return end
+  if b.gapThis then b.gapLaps=b.gapLaps+1 end
+  if timed and ms>0 and not rescue and eligible~=false and not b.gapThis then
+    b.clean[number],b.cleanN=ms,b.cleanN+1
+  end
+  b.gapThis=nil
   b.n=number
   if timed and ms>0 then
     b.laps[number]=ms
@@ -177,11 +197,12 @@ function B.lap(b,number,ms,timed,rescue,model)
   b.samples,b.mae=model.n,model.mae
   b.log(('lap run=%d attempt=%d valid=%d ms=%d best=%d five=%.2f guard=%d repeatGuard=%d samples=%d mae=%.4f'):format(
     b.id,b.n,b.valid,b.laps[b.n] or 0,b.best or 0,b.avg or 0,b.guards,b.repeats,b.samples,b.mae))
-  if number==B.budget then B.close(b,'budget') else B.save(b) end
+  if number==b.budget then B.close(b,'budget') else B.save(b) end
 end
 function B.close(b,why)
   if not b or not b.log or b.result~='进行中' then return end
-  b.result=b.n==B.budget and '完成' or '中断'
+  b.result=b.n==b.budget and '完成' or '中断'
+  if b.spec and not pcall(Protocol.finish,b) then b.outcome='对照存档错误' b.disabled=true end
   B.save(b)
   b.log(('end run=%d reason=%s state=%s %s'):format(b.id,why,b.result,b.rows:gsub('\n',' ')))
   if b.ref and b.result=='完成' and b.best and b.samples>0 and not b.changed and not b.disabled then

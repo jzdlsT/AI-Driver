@@ -245,19 +245,28 @@ interact()
 assert(labels['测试'])
 interact('tab_benchmark')
 interact()
-assert(labels['开始测试 · 30 圈'])
+assert(labels['开始测试 · 40 圈'])
+interact('spec')
+interact()
+assert(labels['开始测试 · 10 圈'])
+interact('bench_start')
+interact()
+assert(saved['benchmark1:last:'].serial==0 and labels['需同条件 A 组'])
+for i=1,5 do interact('spec') end
+interact()
+assert(labels['开始测试 · 40 圈'])
 game.isOnlineRace=true
 interact('bench_start')
 game.isOnlineRace=false
 interact()
-assert(labels['开始测试 · 30 圈'])
+assert(labels['开始测试 · 40 圈'])
 local pref=saved['driver040p1:preferences:']
 local last=saved['benchmark1:last:']
 assert(last.serial==0)
 car.brake=1
 interact('bench_start')
 interact()
-assert(last.serial==0 and labels['开始测试 · 30 圈'])
+assert(last.serial==0 and labels['开始测试 · 40 圈'])
 car.brake=0
 ac.CameraMode={Cockpit=0,Car=1,Drivable=2,Track=3,Free=6}
 game.cameraMode,game.focusedCar=ac.CameraMode.Drivable,0
@@ -277,7 +286,7 @@ interact('bench_start')
 assert(last.serial==0 and not hits['##ad_bench_start'])
 game.focusedCar=0
 interact()
-assert(labels['开始测试 · 30 圈'] and not labels['请切驾驶视角'])
+assert(labels['开始测试 · 40 圈'] and not labels['请切驾驶视角'])
 game.isReplayActive=true
 interact('bench_start')
 game.isReplayActive=false
@@ -286,7 +295,7 @@ interact('bench_start')
 interact()
 assert(last.serial==1 and labels['紧急手动'] and labels['计时尝试'],table.concat(logs,' '):sub(-360))
 assert(pref.mode=='seamless' and pref.goal==0)
-assert(table.concat(logs,' '):find('policy=self trainingGoal=30',1,true))
+assert(table.concat(logs,' '):find('policy=self trainingGoal=40',1,true))
 interact('manual')
 interact()
 assert(last.state=='中断' and labels['无感交接'] and pref.goal==0)
@@ -295,8 +304,8 @@ interact()
 assert(labels['测试准备'] and not labels['上次 · 中断'] and not labels['计时尝试'])
 interact('tab_history')
 interact()
-assert(labels['上次 · 中断'] and not labels['开始测试 · 30 圈'])
+assert(labels['上次 · 中断'] and not labels['开始测试 · 40 圈'])
 interact('to_test')
 interact()
-assert(labels['开始测试 · 30 圈'] and not labels['计时尝试'])
+assert(labels['开始测试 · 40 圈'] and not labels['计时尝试'])
 print('PASS version test launch, online and brake exclusions, stop and restore')
