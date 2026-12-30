@@ -259,6 +259,29 @@ interact('bench_start')
 interact()
 assert(last.serial==0 and labels['开始测试 · 30 圈'])
 car.brake=0
+ac.CameraMode={Cockpit=0,Car=1,Drivable=2,Track=3,Free=6}
+game.cameraMode,game.focusedCar=ac.CameraMode.Drivable,0
+game.isWindowForeground=false
+interact('bench_start')
+interact()
+assert(last.serial==0 and labels['点击游戏窗口后再开始'] and not hits['##ad_bench_start'])
+game.isWindowForeground=true
+for _,mode in ipairs({1,3,6,9}) do
+  game.cameraMode=mode
+  interact('bench_start')
+  interact()
+  assert(last.serial==0 and labels['切到座舱或跟车视角'] and not hits['##ad_bench_start'])
+end
+game.cameraMode,game.focusedCar=ac.CameraMode.Drivable,-1
+interact('bench_start')
+assert(last.serial==0 and not hits['##ad_bench_start'])
+game.focusedCar=0
+interact()
+assert(labels['开始测试 · 30 圈'] and not labels['请切驾驶视角'])
+game.isReplayActive=true
+interact('bench_start')
+game.isReplayActive=false
+assert(last.serial==0)
 interact('bench_start')
 interact()
 assert(last.serial==1 and labels['紧急手动'] and labels['计时尝试'],table.concat(logs,' '):sub(-360))

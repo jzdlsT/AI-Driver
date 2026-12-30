@@ -572,14 +572,28 @@ local function beginDrive()
   end
   start(true)
 end
+-- The offline engineering driver uses the same instruments in the
+-- cockpit and CSP's regular driving views. DriverSense stays cockpit-only.
+local function drivingView()
+  local modes=ac.CameraMode
+  if not modes then return true end  -- Legacy hosts without camera metadata.
+  local mode=sim.cameraMode
+  return mode~=nil and (mode==modes.Cockpit or mode==modes.Drivable)
+    and (sim.focusedCar==nil or sim.focusedCar==0)
+end
+
+local function testBlock()
+  if not sim.isWindowForeground then return '先点游戏窗口' end
+  if not drivingView() then return '请切驾驶视角' end
+end
+
 local function runBenchmark()
   if state or input or pending or bench or hand.waiting then return end
   local reason=available(true)
   if reason then status=reason return end
   if not benchDB then status='测试存档不可用' return end
-  if not sim.isWindowForeground or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) then
-    status='请在前台座舱启动' return
-  end
+  local block=testBlock()
+  if block then status=block return end
   if policy~='self' or not labKey() then status='车辆或赛道信息不足' return end
   bench=Bench.new()
   bench.history=Bench.view(nil,benchDB)
@@ -704,7 +718,7 @@ local function instrument(d,c)
     or d.finishing and 'finish' or d.resetWait and 'reset' or d.shift and 'shift'
     or d.shiftFault and 'fault' or d.resumeTime and 'handover' or c.override and 'manual'
     or (input.clutch or 1)<=.95 and 'clutch'
-    or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
+    or not drivingView() and 'camera'
   if type(car.ffbFinal)=='number' then
     if not reason and d.lastForce and math.abs(car.ffbFinal-d.lastForce)>.32 then d.shockAt=d.time end
     d.lastForce=car.ffbFinal
@@ -916,8 +930,7 @@ local function tick(dt)
     t.clock=c.clock
     local stop=(d.finishing or d.stopAfter) and 'finish' or d.changed and 'profile' or d.mixed and not d.verifiedClock and 'clock-gap'
       or d.shiftFault and 'gearbox' or c.override and 'takeover'
-      or gap and 'clock-gap' or (ac.CameraMode and sim.cameraMode~=ac.CameraMode.Cockpit) and 'camera'
-    -- A false camera predicate is normal cockpit operation, not a pause.
+      or gap and 'clock-gap' or not drivingView() and 'camera'
     local eligible=not d.pit and not d.dirty and not d.recovery
     experiment(d,Trials.gate,stop,dt,eligible and c.v>=5)
     if backward or car.isLapValid==false and car.lapCount==d.lap then
@@ -1465,6 +1478,9 @@ local function responsive()
   local training=hand.mode=='training'
   local bound,binding=pcall(Controls.binding)
   local raw=active and (d.stopAfter and '本圈过线后收车' or status) or (guard() or status)
+  if not active and (raw=='先点游戏窗口' or raw=='请切驾驶视角') then
+    raw=testBlock() or '手动驾驶'
+  end
   local caption=messages[raw] or raw:match('^(.-)%s+[/]%s+') or raw
   if caption=='手动' then caption='手动驾驶' end
   if caption=='驾驶中' then caption='AI 驾驶中' end
@@ -1477,12 +1493,12 @@ local function responsive()
     end,car.speedKmh,car.gear)
     if not frozen then
       learning=b.last and (d.foreground and '标定中' or '后台标定') or
-        b.reason=='camera' and '请切座舱' or b.reason=='clock' and '等待时钟' or '采样暂停'
+        b.reason=='camera' and '请切驾驶视角' or b.reason=='clock' and '等待时钟' or '采样暂停'
     end
   end
   if d and b and not frozen then
     if d.finishing or d.recovery or d.pit or d.mixed then learning='已暂停'
-    elseif b.reason=='camera' then learning='请切座舱'
+    elseif b.reason=='camera' then learning='请切驾驶视角'
     elseif d.trials and d.trials.stalled then learning='采样异常'
     elseif d.trials and d.trials.paused then learning='已暂停'
     elseif d.trials and not d.trials.disabled then learning=d.trials.stage
@@ -1502,6 +1518,7 @@ local function responsive()
   local vm={grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
     axles=d and d.axles,benchmark=bench and Bench.view(bench,nil),
     previousTest=bench and bench.history or (not bench and Bench.view(nil,benchDB) or nil),
+    testBlock=not active and not pending and testBlock() or nil,
     testVersion=Bench.version,carName=ac.getCarID(0),layoutName=ac.getTrackFullID('-'),testing=bench~=nil,canTest=benchDB~=nil,
     rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
     splits=Sectors.view(sectors),active=active,pending=pending~=nil,waiting=hand.waiting,training=training,mode=hand.mode,policy=policy,
@@ -1565,4 +1582,4 @@ function script.windowMain(dt)
   end
   classic(dt)
 end
-log('Ready 0.7.1')
+log('Ready 0.7.1.1')

@@ -1,5 +1,5 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
-local B={version='0.7.1',budget=30}
+local B={version='0.7.1.1',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)

@@ -8,7 +8,8 @@ local log,cut,back={},false,false
 learningFixture={rejected=scenario=='gap' and 1 or 0}
 function learningFixture.setup(ac,sim)
   if missing then ac.CameraMode=nil sim.cameraMode=nil end
-  if external then sim.cameraMode=2 end
+  if external or scenario=='switch' then ac.CameraMode.Drivable,ac.CameraMode.Free=2,6 end
+  if external then sim.cameraMode=ac.CameraMode.Free end
   local sink=ac.log
   ac.log=function(s)
     if (s:match('^AD50 ') and not s:match('^AD50 F ')) or s:find('CROSS count=') then log[#log+1]=s end
@@ -20,7 +21,7 @@ function learningFixture.tick(car,sim,t)
   if not cut and car.lapCount>=2 then cut=t end
   if cut then
     if scenario=='switch' then
-      sim.cameraMode=t<cut+3 and 2 or 1
+      sim.cameraMode=t<cut+3 and ac.CameraMode.Free or ac.CameraMode.Cockpit
     else car.timestamp=car.timestamp+450 end
     if t>=cut+3 then back=true end
   end

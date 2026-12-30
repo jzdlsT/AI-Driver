@@ -129,6 +129,9 @@ local function actions(v,out,x,y,w,h,f,testing)
   if testing and not v.waiting and not v.active and not v.pending then
     if not v.canTest then
       text(x,y,w,h,'测试存档不可用',f,alert,0)
+    elseif v.testBlock then
+      box(x,y,w,h,card,6)
+      text(x+4,y,w-8,h,v.testBlock=='请切驾驶视角' and '切到座舱或跟车视角' or '点击游戏窗口后再开始',f,alert,0,bold)
     elseif button('bench_start',x,y,w,h,'开始测试 · 30 圈',f,mint,navy) then out.act='benchmark' end
     return
   end
@@ -245,7 +248,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     elseif v.testing then
       section('本次测试',b and b.state or '准备中')
     else
-      section('测试准备',v.active and '请先收车' or '待开始')
+      section('测试准备',v.active and '请先收车' or v.testBlock or '待开始')
     end
     if not history and not v.testing then
       local h=r*1.8

@@ -1,7 +1,10 @@
 -- Isolated synthetic circuit. Exercise the full game-side callback path.
+local chase=arg[1]=='chase'
 local starts,passes,ends,normal=0,0,0,0
 local report
 learningFixture={tick=function() end,setup=function(api,sim)
+  api.CameraMode={Cockpit=0,Drivable=2,Free=6}
+  sim.cameraMode,sim.focusedCar=chase and api.CameraMode.Drivable or api.CameraMode.Cockpit,0
   local get=api.storage
   api.storage=function(layout,k)
     if k:match('^lab05') or k:match('^trial062:') or k:match('^group068:') then normal=normal+1 end
@@ -15,6 +18,7 @@ learningFixture={tick=function() end,setup=function(api,sim)
   end
   local sink=api.log
   api.log=function(msg)
+    if chase then assert(not msg:find('pause begin reason=camera',1,true)) end
     if msg:match('^ADBench start') then starts=starts+1 end
     if msg:match('^ADBench lap') then passes=passes+1 end
     if msg:match('^ADBench end') then ends=ends+1 print(msg) end
