@@ -8,7 +8,7 @@ local function list(...)
 end
 assert(Q.summary(list(3,2,1)).order=='A → B2 → B1')
 assert(Q.summary(list(2,2)).count==0)
-local good={eligible=true,car='evo',track='z',focus=true,stopped=true,pit=true,fresh=true,ready=true}
+local good={eligible=true,car='evo',track='z',focus=true,stopped=true,pit=true,gas=0,brake=0,ready=true}
 local function step(q,dt,changes)
   return Q.step(q,dt,setmetatable(changes or {},{__index=good}))
 end
@@ -34,25 +34,61 @@ for mask=1,63 do
     else
       assert(not done and q.pos==j+1)
       assert(step(q,80,{focus=false})=='focus')
-      assert(step(q,2)=='restart')
-      assert(step(q,.01)=='wait')
-      assert(not Q.session(q,true))
-      assert(step(q,1,{menu=true})=='enter')
-      assert(step(q,1,{menu=true})=='wait')
-      assert(step(q,1,{fresh=false})=='wait')
-      for k=1,5 do assert(step(q,.1)=='wait') end
-      assert(step(q,.1)=='launch')
+      if j%2==1 then
+        assert(step(q,1,{menu=true})=='enter')
+        assert(step(q,1,{menu=true})=='wait')
+      end
+      local launch=0
+      for k=1,25 do
+        local result=step(q,.1)
+        if result=='launch' then launch=launch+1 break end
+        assert(result=='wait')
+      end
+      assert(launch==1)
     end
   end
 end
-for _,bad in ipairs({{eligible=false},{input=true},{pit=false},{stopped=false},{track='x'},{car='x'}}) do
+for _,bad in ipairs({{eligible=false},{gas=.08},{brake=.10},{pit=false},{stopped=false},{track='x'},{car='x'}}) do
   assert(not step(parked(),3,bad))
 end
 assert(Q.park(new(),a,false))
 local q=parked()
-assert(Q.session(q,true))
-assert(step(q,2)=='restart' and Q.session(q,false))
 assert(not step(q,21))
+local function tail()
+  local r=new()
+  assert(not Q.park(r,a,true,.55))
+  return r
+end
+for _,hz in ipairs({20,30,60,72,120,144}) do
+  for _,frames in ipairs({1,2,4,8}) do
+    q=tail()
+    for i=1,frames do assert(step(q,1/hz,{brake=.550000012})=='release') end
+    local done=false
+    for i=1,3*hz do
+      local intent=step(q,1/hz)
+      if intent=='launch' then assert(i/hz>=.75 and q.elapsed>=2) done=true break end
+      assert(intent=='wait')
+    end
+    assert(done)
+  end
+end
+q=tail()
+assert(step(q,.014,{brake=.55})=='release')
+assert(step(q,.06,{brake=.25})=='release')
+assert(not step(q,.014,{brake=.3}))
+q=tail()
+assert(step(q,.014,{brake=.55})=='release')
+assert(step(q,.02)=='wait')
+assert(not step(q,.01,{brake=.12}))
+assert(not step(tail(),3.1,{brake=.55}))
+assert(not step(tail(),.01,{gas=.1,brake=.55}))
+assert(not step(tail(),.01,{stopped=false,brake=.55}))
+q=tail()
+assert(step(q,1,{brake=.55,menu=true})=='enter')
+assert(step(q,.3,{brake=.55,menu=true})=='wait')
+assert(step(q,1,{paused=true})=='wait')
+assert(not step(q,.01,{brake=.2}))
+print('PASS 24 brake-tail transitions, 14 ms replay, re-press, held pedals and motion veto')
 for _,bad in ipairs({{disabled=true},{changed=true},{result='中断'},{wear={failed=true}},{outcome='样本不足'}}) do
   assert(Q.park(new(),setmetatable(bad,{__index=a}),true))
 end
@@ -60,4 +96,4 @@ q=parked()
 assert(Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='6'}))
 assert(not Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='8'}))
 assert(Q.condition(q,'p','rain',1,{spec=P.modes[3],seed='8'}))
-print('PASS 63 queue combinations, order, seed, focus, failures, callback and timeouts')
+print('PASS 63 queue combinations, order, seed, focus, failures and timeouts without session restart')

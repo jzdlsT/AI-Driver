@@ -361,6 +361,8 @@ local T=require('./telemetry')
 local B=require('./benchmark')
 local D=require('./driver')
 local prep,new=B.prepare,D.new
+local ctrl
+ac.overrideCarControls=function() ctrl={} return ctrl end
 local report,driver,restarts,enters,closed=nil,nil,0,0,0
 B.prepare=function(b,...) report=b return prep(b,...) end
 D.new=function(...) driver=new(...) return driver end
@@ -373,10 +375,7 @@ T.close=function(t)
 end
 ac.tryToRestartSession=function()
   restarts=restarts+1
-  game.isInMainMenu=true
-  car.lapCount=0
-  onSession(0,true)
-  return true
+  error('must stay in the same practice')
 end
 ac.tryToStart=function()
   enters=enters+1
@@ -389,7 +388,9 @@ local function complete()
   if report.spec.id=='A' then report.dash.model.n=20 end
   for i=1,report.budget do B.lap(report,i,110000+i,true,false,report.dash.model,true) end
   driver.finishing=true
-  car.lapCount=report.budget
+  car.lapCount=car.lapCount+report.budget+1
+  driver.parkingBrake=.55
+  ctrl.brake=0 -- host may already have cleared the override when release runs
   script.update(.05)
   interact()
 end
@@ -408,24 +409,32 @@ interact()
 assert(report and report.spec.id=='A' and labels['队列 1 / 3'],table.concat(logs,' '):sub(-240))
 for i,id in ipairs({'A','B1','B2'}) do
   assert(report.spec.id==id and report.n==0,id..' '..table.concat(logs,' '):sub(-260))
+  assert(driver.lap==car.lapCount and not driver.lastCross and driver.attempts==0)
+  assert(car.lapCount==({0,41,52})[i])
   if i>1 then assert(report.seed=='2' and report.dash.model.n==20) end
   complete()
   assert(last.state=='完成' and closed==i,last.state..' close '..closed..' '..table.concat(logs,' '):sub(-210))
   if i<3 then
     assert(hits['##ad_cancel_queue'])
+    car.brake=.550000012
+    timer=timer+.014
+    script.update(.014)
+    timer=timer+.014
+    script.update(.014)
+    car.brake=0
+    game.isInMainMenu=i==1
     game.isWindowForeground=false
     advance()
-    assert(restarts==i-1)
+    assert(restarts==0)
     game.isWindowForeground=true
     advance()
-    assert(enters==i)
+    assert(enters==1)
   end
 end
 advance()
-assert(restarts==2 and enters==2 and last.serial==4 and report.pairsClean==5)
+assert(restarts==0 and enters==1 and car.lapCount==63 and last.serial==4 and report.pairsClean==5)
 assert(#B.history(last)==4)
 local function again()
-  car.lapCount=0
   interact('tab_benchmark')
   interact('preset1')
   interact('bench_start')
@@ -436,39 +445,69 @@ again()
 complete()
 interact('cancel_queue')
 advance()
-assert(restarts==2 and last.serial==5)
+assert(restarts==0 and last.serial==5)
 again()
 interact('cancel_rest')
 complete()
 advance()
-assert(restarts==2 and last.serial==6)
+assert(restarts==0 and last.serial==6)
 again()
 interact('manual')
 advance()
-assert(restarts==2 and last.serial==7 and last.state=='中断')
+assert(restarts==0 and last.serial==7 and last.state=='中断')
 again()
 complete()
 game.roadTemperature=31
 advance()
 interact()
-assert(last.serial==8 and restarts==3 and labels['需同条件 A 组'])
+assert(last.serial==8 and restarts==0 and labels['需同条件 A 组'])
 game.roadTemperature=34
 again()
 complete()
 script.windowHidden()
 advance()
-assert(last.serial==9 and restarts==3)
+assert(last.serial==9 and restarts==0)
 again()
 complete()
-ac.tryToRestartSession=function() return false end
+onSession(0,true)
 advance()
 interact()
-assert(labels['重开练习失败'] and last.serial==10)
+assert(labels['场次已切换'] and last.serial==10)
 again()
 complete()
-car.brake=.3
+car.brake=.55
 advance()
 interact()
-assert(labels['车辆或踏板变化'] and last.serial==11)
+assert(labels['刹车未释放'] and last.serial==11)
 assert(#B.history(last)==7)
 print('PASS adapter A -> B1 -> B2, history, foreground, two cancel paths, manual and changed conditions')
+
+car.brake=0
+again()
+complete()
+script.update(.01)
+car.brake=.1
+advance()
+interact()
+assert(labels['刹车介入'] and last.serial==12)
+car.brake=0
+-- A real all-task UI selection must not depend on restart support.
+ac.tryToRestartSession=nil
+interact('tab_benchmark')
+interact('preset2')
+interact('bench_start')
+local baseline=car.lapCount
+for i,id in ipairs({'A','B1','B2','C','C30','A0'}) do
+  assert(report.spec.id==id and report.n==0 and driver.lap==baseline,id..' '..table.concat(logs,' '):sub(-200))
+  assert(driver.attempts==0 and not driver.lastCross)
+  local clock=require('./lap_clock')
+  local stub={lap=baseline,progress=850}
+  assert(not select(2,clock.finish(stub,baseline+1,1000)))
+  stub.lap,stub.lastCross,stub.progress=baseline+1,850,1850
+  assert(select(3,clock.finish(stub,baseline+2,1000)))
+  baseline=baseline+report.budget+1
+  complete()
+  advance()
+end
+assert(last.serial==18 and last.state=='完成' and car.lapCount==baseline and restarts==0)
+print('PASS all six tasks, 140 synthetic attempts plus 6 outlaps, cumulative lap count and no restart')

@@ -263,7 +263,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
   local function tasks()
     local plan=v.plan
     if plan.count>1 then
-      text(x,y,w,r,'按编号重开练习 · 需前台',f,alert,0,bold) y=y+r
+      text(x,y,w,r,'同场回房续测 · 需前台',f,alert,0,bold) y=y+r
     end
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
@@ -315,7 +315,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
   end
   if v.between then
-    row('自动切换','停稳后重开')
+    row('自动切换','回房后续测')
   elseif p.page=='benchmark' or p.page=='history' then
     local history=p.page=='history'
     local b=history and v.previousTest or (not history and v.testing and v.benchmark or nil)
@@ -346,7 +346,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       end
       row('测试版本',v.testVersion or '—')
       if v.plan and v.plan.count>1 then
-        row('起始状态','每项重开')
+        row('起始状态','同场分组')
         row('完成后','收车回房')
         ui.setCursor(vec2(x,y)) ui.dummy(vec2(1,2))
         return

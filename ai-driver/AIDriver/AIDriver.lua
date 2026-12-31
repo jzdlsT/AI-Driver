@@ -289,6 +289,7 @@ local function restoreMode(reason)
   end
 end
 local function release(reason)
+  local lastBrake=state and state.parkingBrake or input and input.brake or 0
   H.clear(hand)
   pending=nil
   if input then
@@ -319,8 +320,8 @@ local function release(reason)
     local archived=recorder and recorder.closed and not recorder.failed and completed
       and completed.rows and benchDB.rows==completed.rows and benchDB.state=='完成'
       and past[1] and past[1].id==completed.id and past[1].rows==completed.rows
-    local why=Q.park(queue,completed,archived)
-    if why then cancelQueue(why) else queue.stamp=nil status='已回房 · 准备重开' end
+    local why=Q.park(queue,completed,archived,lastBrake)
+    if why then cancelQueue(why) else status='已回房 · 等待续测' end
   end
 end
 local function yieldCar(reason,intent)
@@ -337,11 +338,8 @@ ac.onCarJumped(0,function()
   if state.pitRequest then return end
   if state.resetWait then state.resetSeen=true else release('Car reset') end
 end)
-ac.onSessionStart(function(_,restarted)
-  if queue then
-    local why=Q.session(queue,restarted)
-    if why then cancelQueue(why) end
-  end
+ac.onSessionStart(function()
+  cancelQueue('场次已切换')
   H.clear(hand)
   device=nil
   trialSamples=0
@@ -483,7 +481,6 @@ local function start(fromPit,resuming)
     pit=result
   end
   local carID,layout=ac.getCarID(0),ac.getTrackFullID('-')
-  if not journal and not pcall(openJournal) then ac.log('AIDriver journal open failed') end
   local condition=('%s g%.3f t%.1f fuel%.1f %s'):format(tostring(sim.raceSessionType),
       sim.roadGrip or -1,sim.roadTemperature or -1,car.fuel or -1,pit and 'pit' or 'track')
   if bench then
@@ -503,6 +500,8 @@ local function start(fromPit,resuming)
       end
     end
   end
+  if bench then journal=nil end
+  if not journal and not pcall(openJournal) then ac.log('AIDriver journal open failed') end
   local fixed=freeze and hand.mode=='training' and policy~='legacy'
   if not track or policy=='self' or hand.mode=='training' or track.search or track.freeze or track.policy~=policy or (track.bankKey and track.bankKey~=transferKey()) or track.carID~=carID or track.layout~=layout or
     math.abs(track.length-sim.trackLengthM)>.5 or profile~=key() then
@@ -545,6 +544,7 @@ local function start(fromPit,resuming)
   state=D.new(track,pace)
   T.close(recorder,'handover')
   recorder=T.begin(carID,layout,'version='..Bench.version..'\nmode='..(bench and bench.spec.id or hand.mode)
+    ..(bench and ('\nstart_ac_lap='..tostring(car.lapCount)) or '')
     ..(queue and ('\nqueue='..Q.summary(queue.items).order..'\nposition='..queue.pos) or '')
     ..'\nprofile='..(profile or '-')..'\nconditions='..(bench and bench.condition or condition)
     ..'\nwear='..tostring(sim.tyreConsumptionRate)..'\nfreeze='..tostring(fixed),track)
@@ -658,7 +658,12 @@ local function runBenchmark(index,lock)
   local wear,why=W.begin(sim,car,physics,lock)
   if not wear then status=why return end
   local spec=Protocol.select(index)
-  if (spec.paired or spec.id=='A') and (car.lapCount or 0)>0 then status='请重开练习' return end
+  local parked=sim.raceSessionType==ac.SessionType.Practice and car.isInPit and car.speedMs<.05
+  if (spec.paired or spec.id=='A') and (car.lapCount or 0)>0 and not parked then
+    status='请停稳回房再测' return
+  end
+  -- The game lap counter can be non-zero. start() snapshots it, primes a
+  -- new outlap and creates fresh driver, timing, learning and trace state.
   bench=Bench.new()
   bench.spec,bench.wear=spec,wear
   pastIndex=1
@@ -672,8 +677,7 @@ local function beginSelection()
   if queue or state or input or pending or bench or hand.waiting or not selection[1] then return end
   if #selection>1 then
     if guard() or sim.raceSessionType~=ac.SessionType.Practice then status='请选离线单车练习' return end
-    if not ac.tryToRestartSession or not ac.tryToStart then status='不支持自动重开' return end
-    if not car.isInPit or car.speedMs>=.05 or car.lapCount~=0 then status='请新开练习并停在 P 房' return end
+    if not car.isInPit or car.speedMs>=.05 then status='请先停稳回房' return end
     queue=Q.new(selection,lockWear,ac.getCarID(0),ac.getTrackFullID('-'))
   end
   runBenchmark(selection[1],lockWear)
@@ -682,7 +686,7 @@ end
 local function advance(dt)
   local q=queue
   -- Menus can freeze simulation time. Count elapsed real time for the
-  -- restart handshake, never for lap timing or any driving decision.
+  -- pit handoff, never for lap timing or any driving decision.
   if os and os.preciseClock then
     local now=os.preciseClock()
     dt=q.stamp and now-q.stamp or 0
@@ -691,21 +695,24 @@ local function advance(dt)
   local action,why=Q.step(q,dt,{
     eligible=visible and not guard() and sim.raceSessionType==ac.SessionType.Practice,
     car=ac.getCarID(0),track=ac.getTrackFullID('-'),focus=sim.isWindowForeground,
-    stopped=car.speedMs<.05,input=car.gas>.04 or car.brake>.04,
-    pit=car.isInPit,fresh=car.lapCount==0,menu=sim.isInMainMenu,paused=sim.isPaused,
+    stopped=car.speedMs<.05,gas=car.gas,brake=car.brake,
+    pit=car.isInPit,menu=sim.isInMainMenu,paused=sim.isPaused,
     ready=not available(true) and drivingView()})
+  if action~=q.lastAction or not action then
+    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f'):format(
+      q.pos,q.phase,action or why,car.lapCount,tostring(car.isInPit),tostring(sim.isInMainMenu),car.speedMs,car.gas,car.brake))
+    q.lastAction=action
+  end
   if not action then cancelQueue(why)
   elseif action=='focus' then status='回到游戏继续'
-  elseif action=='restart' then
-    status='正在重开练习'
-    if not ac.tryToRestartSession() then cancelQueue('重开练习失败') end
+  elseif action=='release' then status='等待刹车释放'
   elseif action=='enter' then
-    if not ac.tryToStart(false) then cancelQueue('进入驾驶失败') end
+    if not ac.tryToStart or not ac.tryToStart(false) then cancelQueue('进入驾驶失败') end
   elseif action=='launch' then
     lockWear=q.lock
     runBenchmark(q.items[q.pos],q.lock)
     if not input then cancelQueue(status) end
-  else status=q.phase=='parked' and '已回房 · 准备重开' or '等待新场次' end
+  else status=not drivingView() and '请切驾驶视角' or '已回房 · 等待续测' end
 end
 local function requestDrive()
   if hand.mode=='seamless' then
@@ -1139,6 +1146,7 @@ local function tick(dt)
     status='收车制动 / Stopping'
     if d.still>=1.5 and not d.pitRequest then
       d.pitRequest=true
+      d.parkingBrake=input.brake
       local success,accepted=pcall(ac.tryToTeleportToPits)
       d.accepted=success and accepted
       event('return to pits accepted='..tostring(d.accepted))
@@ -1755,4 +1763,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.4')
+log('Ready 0.7.4.1')

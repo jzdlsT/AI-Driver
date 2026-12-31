@@ -29,7 +29,7 @@ function Q.condition(q,key,condition,gain,b)
   q.signature=signature
   if b.spec.paired then q.seed=b.seed end
 end
-function Q.park(q,b,archived)
+function Q.park(q,b,archived,lastBrake)
   if not archived then return '归档失败' end
   if q.phase~='run' or not b or b.result~='完成' or b.spec~=P.modes[q.items[q.pos]]
       or b.disabled or b.changed or b.wear.failed then return '测试条件异常' end
@@ -39,40 +39,41 @@ function Q.park(q,b,archived)
   elseif b.spec.paired and not b.pair then return b.outcome or '复测失败' end
   if q.pos==#q.items then return '队列完成' end
   q.pos,q.phase,q.elapsed,q.still=q.pos+1,'parked',0,0
+  q.releaseBrake,q.started,q.stamp,q.lastAction=lastBrake or 0,nil,nil,nil
 end
-function Q.session(q,restarted)
-  if q.phase~='restart' or restarted~=true then return '场次已切换' end
-  q.phase,q.elapsed,q.still='ready',0,0
-end
--- Return a one-shot intent only. The adapter owns all simulator calls.
+-- No simulator reset. One optional menu entry, then a live, stationary,
+-- pedal-neutral interval. Never accept a rolling start or drive on a timer.
 function Q.step(q,dt,s)
+  if q.phase~='parked' then return nil,'队列状态异常' end
   if not s.eligible or q.car~=s.car or q.track~=s.track then return nil,'场次不符' end
-  if not s.focus then q.still=0 return 'focus' end
+  if not s.pit then return nil,'车辆已离开 P 房' end
+  if not s.stopped then return nil,'车辆移动' end
+  if not (s.gas<=.04) then return nil,'油门介入' end
   if dt<0 then return nil,'时钟异常' end
+  -- The first sample after releasing override may still carry our last
+  -- brake command. Only its decaying tail may settle. A fresh press cancels.
+  local held=s.brake>.04
+  if held and (q.releaseBrake<=.04 or s.brake>q.releaseBrake+.01) then
+    return nil,'刹车介入'
+  end
+  q.releaseBrake=held and math.min(q.releaseBrake,s.brake) or 0
+  if not s.focus then q.still=0 return 'focus' end
   q.elapsed=q.elapsed+dt
   if q.elapsed>20 then return nil,'切换超时' end
-  if q.phase=='restart' then return 'wait' end
-  if not s.stopped or s.input then return nil,'车辆或踏板变化' end
-  if q.phase=='parked' then
-    if s.paused and not s.menu then return 'wait' end
-    if not s.pit then return nil,'未确认回房' end
-    if q.elapsed>=2 then
-      q.phase,q.elapsed='restart',0
-      return 'restart'
-    end
-    return 'wait'
-  end
-  if q.phase~='ready' then return nil,'队列状态异常' end
-  if not s.pit or not s.fresh then q.still=0 return 'wait' end
   if s.menu then
     q.still=0
-    if not q.started and q.elapsed>=.5 then q.started=true return 'enter' end
+    if not q.started and q.elapsed>=1 then q.started=true return 'enter' end
     return 'wait'
   end
-  if not s.ready then q.still=0 return 'wait' end
+  if held then
+    q.still=0
+    if q.elapsed>3 then return nil,'刹车未释放' end
+    return 'release'
+  end
+  if not s.ready or s.paused or dt>.25 then q.still=0 return 'wait' end
   q.still=q.still+math.min(dt,.1)
-  if q.still>=.55 then
-    q.phase,q.started='run',nil
+  if q.elapsed>=2 and q.still>=.75 then
+    q.phase='run'
     return 'launch'
   end
   return 'wait'
