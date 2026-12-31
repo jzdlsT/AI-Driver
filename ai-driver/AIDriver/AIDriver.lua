@@ -30,7 +30,8 @@ local function diagnostic(fn,...)
 end
 local Bench=require('./benchmark')
 local Protocol,W,T=require('./protocol'),require('./wear_lab'),require('./telemetry')
-local recorder,choice,lockWear=nil,1,false
+local recorder,lockWear=nil,false
+local Q,selection,queue=require('./test_queue'),{1},nil
 local bench,benchDB=nil,Bench.open(ac.storage)
 local past,pastIndex=Bench.history(benchDB),1
 local function learningStorage(layout,k)
@@ -269,6 +270,12 @@ end
 local rescueEnabled=true
 local function log(msg) record(msg) ac.log('AIDriver | '..msg) end
 local function traceLog(msg) T.note(recorder,'AD45 '..msg) ac.log('AD45 '..msg) end
+local function cancelQueue(why)
+  if not queue then return end
+  queue=nil
+  status=why or '队列已取消'
+  ac.log('AD queue '..status)
+end
 local function restoreMode(reason)
   if not bench then return end
   local b=bench
@@ -307,6 +314,14 @@ local function release(reason)
   restoreMode(reason)
   T.close(recorder,reason,completed and completed.rows)
   state=nil
+  if queue then
+    if reason~='Parked in pits' then cancelQueue(reason) return end
+    local archived=recorder and recorder.closed and not recorder.failed and completed
+      and completed.rows and benchDB.rows==completed.rows and benchDB.state=='完成'
+      and past[1] and past[1].id==completed.id and past[1].rows==completed.rows
+    local why=Q.park(queue,completed,archived)
+    if why then cancelQueue(why) else queue.stamp=nil status='已回房 · 准备重开' end
+  end
 end
 local function yieldCar(reason,intent)
   local allowed=state and not (state.finishing or state.pit or state.recovery or state.resetWait)
@@ -322,7 +337,11 @@ ac.onCarJumped(0,function()
   if state.pitRequest then return end
   if state.resetWait then state.resetSeen=true else release('Car reset') end
 end)
-ac.onSessionStart(function()
+ac.onSessionStart(function(_,restarted)
+  if queue then
+    local why=Q.session(queue,restarted)
+    if why then cancelQueue(why) end
+  end
   H.clear(hand)
   device=nil
   trialSamples=0
@@ -338,6 +357,7 @@ ac.onSessionStart(function()
 end)
 function script.windowHidden()
   visible=false
+  cancelQueue()
   H.clear(hand)
   if input or pending then release('手动  /  Hidden') end
 end
@@ -469,6 +489,19 @@ local function start(fromPit,resuming)
   if bench then
     local ready,why=Protocol.open(bench,bench.spec,ac.storage,labKey(),condition,bench.wear,car.ffbMultiplier)
     if not ready then status=why return end
+    if queue then
+      local err=Q.condition(queue,labKey(),bench.condition,car.ffbMultiplier,bench)
+      if err then status=err return end
+      if queue.pos==1 and not bench.spec.paired and bench.spec.id~='A' then
+        for _,i in ipairs(queue.items) do
+          if Protocol.modes[i].paired then
+            local ok,msg=Protocol.open({},Protocol.modes[i],ac.storage,labKey(),condition,bench.wear,car.ffbMultiplier)
+            if not ok then status=msg return end
+            break
+          end
+        end
+      end
+    end
   end
   local fixed=freeze and hand.mode=='training' and policy~='legacy'
   if not track or policy=='self' or hand.mode=='training' or track.search or track.freeze or track.policy~=policy or (track.bankKey and track.bankKey~=transferKey()) or track.carID~=carID or track.layout~=layout or
@@ -512,6 +545,7 @@ local function start(fromPit,resuming)
   state=D.new(track,pace)
   T.close(recorder,'handover')
   recorder=T.begin(carID,layout,'version='..Bench.version..'\nmode='..(bench and bench.spec.id or hand.mode)
+    ..(queue and ('\nqueue='..Q.summary(queue.items).order..'\nposition='..queue.pos) or '')
     ..'\nprofile='..(profile or '-')..'\nconditions='..(bench and bench.condition or condition)
     ..'\nwear='..tostring(sim.tyreConsumptionRate)..'\nfreeze='..tostring(fixed),track)
   sectors=Sectors.new(layout)
@@ -633,6 +667,45 @@ local function runBenchmark(index,lock)
   local ok,err=pcall(start,true)
   if not ok then release(tostring(err))
   elseif not input then restoreMode(status) end
+end
+local function beginSelection()
+  if queue or state or input or pending or bench or hand.waiting or not selection[1] then return end
+  if #selection>1 then
+    if guard() or sim.raceSessionType~=ac.SessionType.Practice then status='请选离线单车练习' return end
+    if not ac.tryToRestartSession or not ac.tryToStart then status='不支持自动重开' return end
+    if not car.isInPit or car.speedMs>=.05 or car.lapCount~=0 then status='请新开练习并停在 P 房' return end
+    queue=Q.new(selection,lockWear,ac.getCarID(0),ac.getTrackFullID('-'))
+  end
+  runBenchmark(selection[1],lockWear)
+  if not input then cancelQueue(status) end
+end
+local function advance(dt)
+  local q=queue
+  -- Menus can freeze simulation time. Count elapsed real time for the
+  -- restart handshake, never for lap timing or any driving decision.
+  if os and os.preciseClock then
+    local now=os.preciseClock()
+    dt=q.stamp and now-q.stamp or 0
+    q.stamp=now
+  end
+  local action,why=Q.step(q,dt,{
+    eligible=visible and not guard() and sim.raceSessionType==ac.SessionType.Practice,
+    car=ac.getCarID(0),track=ac.getTrackFullID('-'),focus=sim.isWindowForeground,
+    stopped=car.speedMs<.05,input=car.gas>.04 or car.brake>.04,
+    pit=car.isInPit,fresh=car.lapCount==0,menu=sim.isInMainMenu,paused=sim.isPaused,
+    ready=not available(true) and drivingView()})
+  if not action then cancelQueue(why)
+  elseif action=='focus' then status='回到游戏继续'
+  elseif action=='restart' then
+    status='正在重开练习'
+    if not ac.tryToRestartSession() then cancelQueue('重开练习失败') end
+  elseif action=='enter' then
+    if not ac.tryToStart(false) then cancelQueue('进入驾驶失败') end
+  elseif action=='launch' then
+    lockWear=q.lock
+    runBenchmark(q.items[q.pos],q.lock)
+    if not input then cancelQueue(status) end
+  else status=q.phase=='parked' and '已回房 · 准备重开' or '等待新场次' end
 end
 local function requestDrive()
   if hand.mode=='seamless' then
@@ -1303,6 +1376,7 @@ local function tick(dt)
 end
 
 local function finish(after)
+  cancelQueue()
   if not state or state.finishing then return end
   if after and not state.recovery and not state.pit and not state.resetWait then
     state.stopAfter={time=state.time}
@@ -1313,6 +1387,8 @@ local function finish(after)
   end
 end
 local function toggle()
+  if queue and not state then cancelQueue() return end
+  cancelQueue()
   if pending then release('已取消 / Cancelled') return end
   local action=H.toggle(hand,state~=nil,state and state.finishing,state and state.pit)
   if action=='manual' then yieldCar('手动  /  Manual',false)
@@ -1342,11 +1418,13 @@ end
 local function update(dt)
   if visible then
     local ok,pressed=pcall(Controls.press,hand,sim.isWindowForeground)
+    if ok and pressed and queue and not state then cancelQueue() return end
     if ok and pressed and not editing and not guard() and not sim.isPaused and not sim.isInMainMenu then
       toggle()
       if not state then return end
     end
   end
+  if queue and not state then advance(dt) return end
   if hand.waiting then
     if not visible or not sim.isWindowForeground or available() or not track
       or ac.getCarID(0)~=track.carID or ac.getTrackFullID('-')~=track.layout then
@@ -1576,16 +1654,19 @@ local function responsive()
     if ok then rawAxes=value end
   end
   local label,allowed=W.describe(sim,car,physics)
-  local spec=Protocol.select(choice)
+  local plan=Q.summary(queue and queue.items or selection)
+  local spec=Protocol.select(queue and queue.items[queue.pos] or selection[1])
+  if queue then plan.pos=queue.pos end
   local manualLog=recorder and recorder.manual and not recorder.failed and not recorder.closed
   if active and recorder and recorder.failed and not d.finishing and not d.stopAfter and not d.recovery and not d.pit then caption='AI · 归档失败' end
   if bench and bench.wear.failed then caption='胎损变化 · 收车' end
   if not active and manualLog then caption='手动 · 录制中' end
-  local vm={budget=spec.laps,spec=spec.name,choice=choice,paired=spec.paired,
+  local vm={budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,
+    between=queue~=nil and not active,
     wearLabel=label,canLock=allowed,lockWear=lockWear,archiveLabel=T.label(recorder),manualLog=manualLog,
     grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
     axles=d and d.axles,benchmark=bench and Bench.view(bench,nil),
-    previousTest=past[pastIndex],recent=past,recentIndex=pastIndex,choices=Protocol.labels,
+    previousTest=past[pastIndex],recent=past,recentIndex=pastIndex,
     testBlock=not active and not pending and testBlock() or nil,
     testVersion=Bench.version,carName=ac.getCarID(0),layoutName=ac.getTrackFullID('-'),testing=bench~=nil,canTest=benchDB~=nil,
     rawAxes=rawAxes,wheel=wheel,wheelAngle=car.steer,history=history,timed=d and (d.firstLine or d.lastCross)~=nil,
@@ -1627,13 +1708,20 @@ local function responsive()
       if not goalError and tonumber(goalText)~=goal then goal=tonumber(goalText) pcall(persist) end
     end
   end
+  if out.cancel and queue and active then cancelQueue() end
   if out.after~=nil then hand.finishLap=out.after pcall(persist) end
   if out.rescue~=nil then rescueEnabled=out.rescue end
   if not active and not pending then
-    if out.choice and Protocol.modes[out.choice] then
-      choice=out.choice
-      if status=='需同条件 A 组' or status=='请重开练习' then status='手动驾驶' end
+    if queue then
+      if out.cancel then cancelQueue() end
+      return
     end
+    if out.task then
+      Q.toggle(selection,out.task)
+    elseif out.preset then
+      selection=out.preset
+    end
+    if out.task or out.preset then status='手动驾驶' end
     if out.lockWear~=nil then lockWear=out.lockWear end
     if out.manualLog then
       if manualLog then T.close(recorder,'manual stop')
@@ -1645,7 +1733,7 @@ local function responsive()
     end
   end
   if out.act=='benchmark' then
-    local ok,err=pcall(runBenchmark,choice,lockWear)
+    local ok,err=pcall(beginSelection)
     if not ok then release(tostring(err)) end
   elseif out.act=='toggle' then
     local ok,err=pcall(toggle)
@@ -1664,6 +1752,7 @@ function script.windowMain(dt)
     -- Avoid duplicate input, sampling or a second click in this frame.
     return
   end
+  if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.3')
+log('Ready 0.7.4')

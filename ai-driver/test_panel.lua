@@ -91,6 +91,13 @@ end
 v.carName,v.layoutName,v.testVersion='Abarth 500','Zandvoort','0.7.1'
 v.previousTest={title='lab051:abarth500:ks_zandvoort:SM',state='中断',rows='计时尝试|9 / 30\n有效最快|2:02.748'}
 grid()
+local queueModel=require('./test_queue')
+v.modes=require('./protocol').modes
+v.plan=queueModel.summary({1,2,3,4,5,6})
+grid()
+assert(frame(276,238,8,'benchmark','task6').task==6)
+assert(hits['##ad_task6'].bottom-hits['##ad_task6'].top>=44)
+v.plan=nil
 frame(362,516,0,'benchmark',nil,'prepare')
 assert(not labels['2:02.748'] and labels['测试准备'])
 frame(362,516,0,'history',nil,'history')
@@ -141,9 +148,9 @@ local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,
 local car={physicsAvailable=true,gear=1,gas=0,brake=0,wheelsOutside=0,splinePosition=0,
   speedMs=0,speedKmh=0,steer=0,lapCount=0,autoShift=true,autoClutch=true}
 car.wheels={[0]={},[1]={},[2]={},[3]={}}
-local saved,logs={},{}
+local saved,logs,onSession={},{},nil
 ac={getSim=function() return game end,getCar=function() return car end,SessionType={Hotlap=4,Practice=1},
-  onRelease=noop,onCarJumped=noop,onSessionStart=noop,log=function(msg) logs[#logs+1]=msg end,
+  onRelease=noop,onCarJumped=noop,onSessionStart=function(cb) onSession=cb end,log=function(msg) logs[#logs+1]=msg end,
   getCarID=function() return 'abarth500' end,getTrackFullID=function() return 'fixture' end,
   getTyresName=function() return 'M' end,hasTrackSpline=function() return true end,
   trackProgressToWorldCoordinate=function(s) return {x=100*math.cos(s*math.pi*2),z=100*math.sin(s*math.pi*2)} end,
@@ -246,15 +253,17 @@ assert(labels['测试'])
 interact('tab_benchmark')
 interact()
 assert(labels['开始测试 · 40 圈'])
-interact('spec')
-interact('spec2')
+interact('task1')
+interact()
+assert(labels['请勾选测试任务'] and not hits['##ad_bench_start'])
+interact('task2')
 interact()
 assert(labels['开始测试 · 10 圈'])
 interact('bench_start')
 interact()
 assert(saved['benchmark1:last:'].serial==0 and labels['需同条件 A 组'])
-interact('spec')
-interact('spec1')
+interact('preset3')
+interact('task1')
 interact()
 assert(labels['开始测试 · 40 圈'])
 game.isOnlineRace=true
@@ -310,23 +319,156 @@ assert(labels['上次 · 中断'] and not labels['开始测试 · 40 圈'])
 interact('to_test')
 interact()
 assert(labels['开始测试 · 40 圈'] and not labels['计时尝试'])
--- Production CSP path: choose a specific item without cycling or starting.
-local selectIndex,selectedCount=4,0
-ui.setNextItemWidth=function(width) assert(width>0) end
-ui.combo=function(label,preview,draw)
-  assert(label=='##ad_spec' and preview:find('圈'))
-  selectedCount=0
-  draw()
-end
-ui.selectable=function(title,chosen,flags,size)
-  selectedCount=selectedCount+1
-  return selectedCount==selectIndex
-end
+-- CSP's native dropdown shouldn't be involved, even if present.
+ui.combo=function() error('tiny native control') end
+interact('lines')
 interact()
-assert(selectedCount==6)
-selectIndex=5
+assert(labels['开始 2 项 · 20 圈'] and labels['复测需已有同条件 A 快照'])
+interact('learn')
 interact()
-selectIndex=nil
+assert(labels['开始测试 · 40 圈'])
+interact('preset1')
+interact()
+assert(labels['开始 3 项 · 60 圈'] and labels['复测使用本轮 A 快照'])
+interact('preset2')
+interact()
+assert(labels['开始 6 项 · 140 圈'])
+interact('bench_start')
+interact()
+assert(last.serial==1 and labels['请选离线单车练习'])
+interact('preset3')
+interact('task5')
 interact()
 assert(labels['开始测试 · 30 圈'] and last.serial==1)
-print('PASS version test launch, online and brake exclusions, stop and restore')
+interact('tab_history')
+interact('recent')
+interact()
+assert(hits['##ad_recent1'])
+interact('recent1')
+print('PASS multi-select, one task, all tasks, presets, empty selection and history')
+
+-- Exercise the real UI, protocol snapshot, report and session callbacks.
+-- Stub pit geometry, archive transport and lap timing, no simulated driving.
+local timer=0
+os.preciseClock=function() return timer end
+local Pit=require('./pit_exit')
+Pit.decode=function() return {} end
+Pit.begin=function() return {} end
+io.load=function() return '' end
+ac.FolderID={CurrentTrackLayout=1}
+ac.getFolder=function() return 'fixture' end
+local T=require('./telemetry')
+local B=require('./benchmark')
+local D=require('./driver')
+local prep,new=B.prepare,D.new
+local report,driver,restarts,enters,closed=nil,nil,0,0,0
+B.prepare=function(b,...) report=b return prep(b,...) end
+D.new=function(...) driver=new(...) return driver end
+T.begin=function(_,_,meta) assert(meta:find('queue=')) return {} end
+T.note=function() end
+T.label=function() return 'fixture' end
+T.step=function() end
+T.close=function(t)
+  if t and not t.failed and not t.closed then t.closed=true closed=closed+1 end
+end
+ac.tryToRestartSession=function()
+  restarts=restarts+1
+  game.isInMainMenu=true
+  car.lapCount=0
+  onSession(0,true)
+  return true
+end
+ac.tryToStart=function()
+  enters=enters+1
+  game.isInMainMenu=false
+  return true
+end
+game.raceSessionType,game.tyreConsumptionRate=1,0
+car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
+local function complete()
+  if report.spec.id=='A' then report.dash.model.n=20 end
+  for i=1,report.budget do B.lap(report,i,110000+i,true,false,report.dash.model,true) end
+  driver.finishing=true
+  car.lapCount=report.budget
+  script.update(.05)
+  interact()
+end
+local function advance()
+  local before=last.serial
+  for k=1,40 do
+    timer=timer+.1
+    script.update(game.isInMainMenu and 0 or .1)
+    if before~=last.serial then return end -- hand off to simulated lap fixture
+  end
+end
+interact('to_test')
+interact('preset1')
+interact('bench_start')
+interact()
+assert(report and report.spec.id=='A' and labels['队列 1 / 3'],table.concat(logs,' '):sub(-240))
+for i,id in ipairs({'A','B1','B2'}) do
+  assert(report.spec.id==id and report.n==0,id..' '..table.concat(logs,' '):sub(-260))
+  if i>1 then assert(report.seed=='2' and report.dash.model.n==20) end
+  complete()
+  assert(last.state=='完成' and closed==i,last.state..' close '..closed..' '..table.concat(logs,' '):sub(-210))
+  if i<3 then
+    assert(hits['##ad_cancel_queue'])
+    game.isWindowForeground=false
+    advance()
+    assert(restarts==i-1)
+    game.isWindowForeground=true
+    advance()
+    assert(enters==i)
+  end
+end
+advance()
+assert(restarts==2 and enters==2 and last.serial==4 and report.pairsClean==5)
+assert(#B.history(last)==4)
+local function again()
+  car.lapCount=0
+  interact('tab_benchmark')
+  interact('preset1')
+  interact('bench_start')
+  interact()
+  assert(labels['队列 1 / 3'])
+end
+again()
+complete()
+interact('cancel_queue')
+advance()
+assert(restarts==2 and last.serial==5)
+again()
+interact('cancel_rest')
+complete()
+advance()
+assert(restarts==2 and last.serial==6)
+again()
+interact('manual')
+advance()
+assert(restarts==2 and last.serial==7 and last.state=='中断')
+again()
+complete()
+game.roadTemperature=31
+advance()
+interact()
+assert(last.serial==8 and restarts==3 and labels['需同条件 A 组'])
+game.roadTemperature=34
+again()
+complete()
+script.windowHidden()
+advance()
+assert(last.serial==9 and restarts==3)
+again()
+complete()
+ac.tryToRestartSession=function() return false end
+advance()
+interact()
+assert(labels['重开练习失败'] and last.serial==10)
+again()
+complete()
+car.brake=.3
+advance()
+interact()
+assert(labels['车辆或踏板变化'] and last.serial==11)
+assert(#B.history(last)==7)
+print('PASS adapter A -> B1 -> B2, history, foreground, two cancel paths, manual and changed conditions')

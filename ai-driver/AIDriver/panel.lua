@@ -126,13 +126,24 @@ local function hero(v,x,y,w,h,f)
   end
 end
 local function actions(v,out,x,y,w,h,f,testing)
+  if v.between then
+    if button('cancel_queue',x,y,w,h,'取消后续测试',f,red,navy) then out.cancel=true end
+    return
+  end
   if testing and not v.waiting and not v.active and not v.pending then
     if not v.canTest then
       text(x,y,w,h,'测试存档不可用',f,alert,0)
     elseif v.testBlock then
       box(x,y,w,h,card,6)
       text(x+4,y,w-8,h,v.testBlock=='请切驾驶视角' and '切到座舱或跟车视角' or '点击游戏窗口后再开始',f,alert,0,bold)
-    elseif button('bench_start',x,y,w,h,'开始测试 · '..(v.budget or 30)..' 圈',f,mint,navy) then out.act='benchmark' end
+    elseif v.plan and v.plan.count==0 then
+      box(x,y,w,h,card,6)
+      text(x,y,w,h,'请勾选测试任务',f,dim,0,bold)
+    else
+      local start=v.plan and v.plan.count>1 and ('开始 %d 项 · %d 圈'):format(v.plan.count,v.plan.total)
+        or '开始测试 · '..(v.budget or 30)..' 圈'
+      if button('bench_start',x,y,w,h,start,f+1,mint,navy) then out.act='benchmark' end
+    end
     return
   end
   if v.waiting or v.active then
@@ -234,32 +245,57 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     if click then out.page=key end
     y=y+r
   end
-  -- Native CSP popups escape the scrolling child. Older adapters get an
-  -- expandable list with the same direct choices and no cycling.
-  local function dropdown(id,items,index,key)
-    local function name(i)
-      local item=items[i]
-      return type(item)=='string' and item or item.label or '历史测试'
-    end
-    if ui.combo and ui.selectable and ui.setNextItemWidth then
-      ui.setCursor(vec2(x,y))
-      ui.setNextItemWidth(w)
-      ui.combo('##ad_'..id,name(index),function()
-        for i=1,#items do
-          if ui.selectable(name(i)..'##'..id..i,i==index,nil,vec2(0,r)) then out[key]=i end
+  -- Native combo text ignores the panel zoom. Use the same DWrite font,
+  -- hit targets and scroll area as the rest of the dashboard.
+  local function recent()
+    local name=v.recent[v.recentIndex].label or '历史测试'
+    if button('recent',x,y,w,r,name..'   ▾',f+1,card,mint) then out.menu=p.menu~='recent' and 'recent' or false end
+    y=y+r+gap
+    if p.menu=='recent' then
+      for i,item in ipairs(v.recent) do
+        if button('recent'..i,x,y,w,r,item.label or '历史测试',f+1,card,i==v.recentIndex and mint or light) then
+          out.recentIndex,out.menu=i,false
         end
-      end)
-      y=y+r+gap
-    else
-      if button(id,x,y,w,r,name(index)..'   ▾',f,card,mint) then out.menu=p.menu~=id and id or false end
-      y=y+r+gap
-      if p.menu==id then
-        for i=1,#items do
-          if button(id..i,x,y,w,r,name(i),f,card,index==i and mint or light) then out[key],out.menu=i,false end
-          y=y+r+2
-        end
+        y=y+r+3
       end
     end
+  end
+  local function tasks()
+    local plan=v.plan
+    if plan.count>1 then
+      text(x,y,w,r,'按编号重开练习 · 需前台',f,alert,0,bold) y=y+r
+    end
+    local h=max(44,floor(f*2.46))
+    local bw=(w-6)/2
+    if button('preset1',x,y,bw,r,'标准对照',f,track,light) then out.preset={1,2,3} end
+    if button('lines',x+bw+6,y,bw,r,'只测走线',f,track,light) then out.preset={2,3} end
+    y=y+r+5
+    local third=(w-12)/3
+    if button('learn',x,y,third,r,'固定线',f,track,light) then out.preset={1} end
+    if button('preset2',x+third+6,y,third,r,'全选',f,track,light) then out.preset={1,2,3,4,5,6} end
+    if button('preset3',x+2*third+12,y,third,r,'清空',f,track,light) then out.preset={} end
+    y=y+r+gap
+    for i,s in ipairs(v.modes) do
+      local n=plan.rank[i]
+      local click,hover=hit('task'..i,x,y,w,h)
+      if click then out.task=i end
+      box(x,y,w,h,hover and track or n and ink(42,56,39) or card,6)
+      local k=min(f+7,30)
+      local off=(h-k)*.5
+      box(x+9,y+off,k,k,n and mint or edge,5)
+      if n then text(x+9,y+off,k,k,n,f,navy,0,number)
+      else box(x+11,y+off+2,k-4,k-4,card,4) end
+      local fs=max(18,f+1)
+      local right=min(w*.29,fs*3.2)
+      text(x+k+18,y,w-k-right-18,h,s.name,fs,n and light or dim,-1,bold)
+      text(x+w-right,y,right-9,h,s.laps..' 圈',fs,n and mint or light,1,bold)
+      y=y+h+5
+    end
+    if plan.rank[2] or plan.rank[3] then
+      text(x,y,w,r,plan.rank[1] and '复测使用本轮 A 快照' or '复测需已有同条件 A 快照',f,blue,0)
+      y=y+r
+    end
+    y=y+gap
   end
   local function stopNow()
     if v.training and not v.finishing and not v.reset and not v.stopAfter and v.active and v.after and not v.pit and not v.recovery then
@@ -267,25 +303,41 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
     end
   end
-  if p.page=='benchmark' or p.page=='history' then
+  if v.plan and v.plan.pos and p.page~='history' then
+    section(('队列 %d / %d'):format(v.plan.pos,v.plan.count),v.between and '等待发车' or '运行中')
+    text(x,y,w,r,v.spec,f+2,mint,-1,bold) y=y+r
+    text(x,y,w,r,v.plan.order,f,light) y=y+r+gap
+    if v.between then
+      text(x,y,w,r,v.status,f,alert,0) y=y+r
+    elseif v.plan.pos<v.plan.count then
+      if button('cancel_rest',x,y,w,r,'只跑完当前任务',f,card,alert) then out.cancel=true end
+      y=y+r+gap
+    end
+  end
+  if v.between then
+    row('自动切换','停稳后重开')
+  elseif p.page=='benchmark' or p.page=='history' then
     local history=p.page=='history'
     local b=history and v.previousTest or (not history and v.testing and v.benchmark or nil)
     if history then
       section('测试记录',b and ((v.recentIndex or 1)==1 and '上次 · ' or '历史 · ')..b.state or '无记录')
-      if v.recent and #v.recent>0 then dropdown('recent',v.recent,v.recentIndex,'recentIndex') end
+      if v.recent and #v.recent>0 then recent() end
     elseif v.testing then
       section('本次测试',b and b.state or '准备中')
     else
-      section('测试准备',v.active and '请先收车' or v.testBlock or '待开始')
+      section('测试准备',v.active and '请先收车' or v.testBlock or (v.plan and '可多选' or '待开始'))
     end
     if not history and not v.testing then
-      if v.choices then dropdown('spec',v.choices,v.choice,'choice') end
+      if v.plan and not v.active and not v.pending and not v.waiting then
+        tasks()
+        if v.plan.count==0 then ui.setCursor(vec2(x,y)) ui.dummy(vec2(1,2)) return end
+      end
       local h=r*1.8
       box(x,y,w,h,card,7)
       box(x,y+7,3,h-14,mint,1)
       text(x+12,y,w*.65-12,h*.54,v.carName or '当前车辆',f+1,light,-1,bold)
       text(x+12,y+h*.48,w*.65-12,h*.46,v.layoutName or '当前赛道',f-2,dim)
-      text(x+w*.65,y,w*.35-10,h,(v.budget or 30)..' 圈',f+3,mint,1,bold)
+      text(x+w*.65,y,w*.35-10,h,(v.plan and v.plan.total or v.budget or 30)..' 圈',f+3,mint,1,bold)
       y=y+h+gap
       if v.spec then
         row('游戏胎损',v.wearLabel)
@@ -293,6 +345,12 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         row('遥测归档',v.archiveLabel)
       end
       row('测试版本',v.testVersion or '—')
+      if v.plan and v.plan.count>1 then
+        row('起始状态','每项重开')
+        row('完成后','收车回房')
+        ui.setCursor(vec2(x,y)) ui.dummy(vec2(1,2))
+        return
+      end
       row('学习起点',v.paired and '冻结 A 组快照' or '独立冷启动')
       row('计时检查点',v.budget==10 and '1 / 5 / 10' or '1 / 5 / 10 / '..(v.budget or 30))
       row('出场圈','不计入')
@@ -511,6 +569,7 @@ function P.draw(v,prefs)
   local p=P.layout(width,height,zoom)
   if prefs.running~=v.active or prefs.pending~=v.pending then prefs.page=v.testing and 'benchmark' or 'main' end
   if prefs.testing and not v.testing and not v.active and v.previousTest and v.previousTest.state=='完成' then prefs.page='history' end
+  if v.between then prefs.page='benchmark' end
   prefs.running,prefs.pending,prefs.testing=v.active,v.pending,v.testing
   p.page=prefs.page or 'main'
   p.menu=prefs.menu
@@ -590,7 +649,7 @@ function P.draw(v,prefs)
     end)
   end
   if out.menu~=nil then prefs.menu=out.menu end
-  if out.page or out.act or v.testing and prefs.menu=='spec' then prefs.menu=nil end
+  if out.page or out.act then prefs.menu=nil end
   prefs.page=out.page or p.page
   return out
 end
