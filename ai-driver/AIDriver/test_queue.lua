@@ -1,6 +1,13 @@
 -- Session-local only. Never resume control from disk or after an app reload.
 local P=require('./protocol')
 local Q={}
+function Q.standard() return {1,2,3,6} end
+local function standard(list)
+  local ids=Q.standard()
+  if #list~=#ids then return false end
+  for i,v in ipairs(ids) do if list[i]~=v then return false end end
+  return true
+end
 function Q.toggle(list,i)
   if not P.modes[i] then return end
   for j,k in ipairs(list) do
@@ -15,7 +22,7 @@ function Q.summary(list)
     local s=P.modes[i]
     names[j],rank[i],total=s.id,j,total+s.laps
   end
-  return {count=#list,total=total,rank=rank,order=table.concat(names,' → ')}
+  return {standard=standard(list),count=#list,total=total,rank=rank,order=table.concat(names,' → ')}
 end
 function Q.new(list,lock,car,track)
   local items={}
@@ -29,7 +36,7 @@ function Q.condition(q,key,condition,gain,b)
   q.signature=signature
   if b.spec.paired then q.seed=b.seed end
 end
-function Q.park(q,b,archived,lastBrake)
+function Q.park(q,b,archived,lastBrake,position)
   if not archived then return '归档失败' end
   if q.phase~='run' or not b or b.result~='完成' or b.spec~=P.modes[q.items[q.pos]]
       or b.disabled or b.changed or b.wear.failed then return '测试条件异常' end
@@ -39,6 +46,8 @@ function Q.park(q,b,archived,lastBrake)
   elseif b.spec.paired and not b.pair then return b.outcome or '复测失败' end
   if q.pos==#q.items then return '队列完成' end
   q.pos,q.phase,q.elapsed,q.still=q.pos+1,'parked',0,0
+  -- Copy coordinates: the simulator mutates its position object in place.
+  q.x,q.z,q.age=position and position.x,position and position.z,0
   q.releaseBrake,q.started,q.stamp,q.lastAction=lastBrake or 0,nil,nil,nil
 end
 -- No simulator reset. One optional menu entry, then a live, stationary,
@@ -47,9 +56,8 @@ function Q.step(q,dt,s)
   if q.phase~='parked' then return nil,'队列状态异常' end
   if not s.eligible or q.car~=s.car or q.track~=s.track then return nil,'场次不符' end
   if not s.pit then return nil,'车辆已离开 P 房' end
-  if not s.stopped then return nil,'车辆移动' end
   if not (s.gas<=.04) then return nil,'油门介入' end
-  if dt<0 then return nil,'时钟异常' end
+  if not (dt>=0) then return nil,'时钟异常' end
   -- The first sample after releasing override may still carry our last
   -- brake command. Only its decaying tail may settle. A fresh press cancels.
   local held=s.brake>.04
@@ -57,6 +65,20 @@ function Q.step(q,dt,s)
     return nil,'刹车介入'
   end
   q.releaseBrake=held and math.min(q.releaseBrake,s.brake) or 0
+  -- A pit teleport can briefly report speed even after the first stop.
+  -- Veto actual travel, including slow creep between stationary readings.
+  q.age=q.age+dt
+  if q.x then
+    if not s.x or not s.z or not ((s.x-q.x)^2+(s.z-q.z)^2<=.12^2) then
+      return nil,'车位已变化'
+    end
+  end
+  if not s.stopped then
+    if not q.x or not s.speed or not (s.speed>=0 and s.speed<.5)
+        or q.age>.6 then return nil,'车辆移动' end
+    q.still=0
+    return 'settle'
+  end
   if not s.focus then q.still=0 return 'focus' end
   q.elapsed=q.elapsed+dt
   if q.elapsed>20 then return nil,'切换超时' end

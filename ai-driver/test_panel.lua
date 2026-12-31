@@ -252,6 +252,9 @@ interact()
 assert(labels['测试'])
 interact('tab_benchmark')
 interact()
+assert(labels['一键测试 · 70 圈'] and labels['A → B1 → B2 → A0'])
+interact('learn')
+interact()
 assert(labels['开始测试 · 40 圈'])
 interact('task1')
 interact()
@@ -461,6 +464,9 @@ game.roadTemperature=31
 advance()
 interact()
 assert(last.serial==8 and restarts==0 and labels['需同条件 A 组'])
+interact('tab_benchmark')
+interact()
+assert(labels['开始 2 项 · 20 圈'] and labels['B1 → B2'])
 game.roadTemperature=34
 again()
 complete()
@@ -511,3 +517,45 @@ for i,id in ipairs({'A','B1','B2','C','C30','A0'}) do
 end
 assert(last.serial==18 and last.state=='完成' and car.lapCount==baseline and restarts==0)
 print('PASS all six tasks, 140 synthetic attempts plus 6 outlaps, cumulative lap count and no restart')
+
+-- One press, real queue and release callbacks, synthetic times. Replay both
+-- observed handoffs, including the last one from B2 to A0.
+interact('tab_benchmark')
+interact('standard')
+interact()
+assert(labels['一键测试 · 70 圈'])
+local archived=closed
+interact('bench_start')
+for i,id in ipairs({'A','B1','B2','A0'}) do
+  assert(last.serial==18+i and report.spec.id==id and report.n==0,id..' '..table.concat(logs,' '):sub(-215))
+  assert(driver.attempts==0 and not driver.lastCross and driver.lap==baseline)
+  if i==2 or i==3 then assert(report.seed=='19') end
+  baseline=baseline+report.budget+1
+  complete()
+  if i<4 then
+    car.brake=.55
+    timer=timer+.014
+    script.update(.014)
+    car.brake,car.speedMs=0,.157
+    timer=timer+.016
+    script.update(.016)
+    interact()
+    assert(labels['等待车身停稳'] and last.serial==18+i)
+    car.speedMs=0
+    advance()
+  end
+end
+advance()
+assert(closed==archived+4 and last.serial==22 and last.state=='完成' and car.lapCount==baseline and restarts==0)
+print('PASS one-click A B1 B2 A0, 70 attempts, 4 archives, 14 ms brake and 16 ms pit speed replay')
+interact('tab_benchmark')
+interact('bench_start')
+complete()
+local x=car.position.x
+car.position.x=x+.16
+advance()
+car.position.x=x
+interact('tab_benchmark')
+interact()
+assert(labels['开始 3 项 · 30 圈'] and labels['B1 → B2 → A0'] and last.serial==23)
+print('PASS real displacement cancels, only unstarted tasks preselected, no silent restart')

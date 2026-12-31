@@ -31,7 +31,8 @@ end
 local Bench=require('./benchmark')
 local Protocol,W,T=require('./protocol'),require('./wear_lab'),require('./telemetry')
 local recorder,lockWear=nil,false
-local Q,selection,queue=require('./test_queue'),{1},nil
+local Q=require('./test_queue')
+local selection,queue=Q.standard(),nil
 local bench,benchDB=nil,Bench.open(ac.storage)
 local past,pastIndex=Bench.history(benchDB),1
 local function learningStorage(layout,k)
@@ -320,7 +321,7 @@ local function release(reason)
     local archived=recorder and recorder.closed and not recorder.failed and completed
       and completed.rows and benchDB.rows==completed.rows and benchDB.state=='完成'
       and past[1] and past[1].id==completed.id and past[1].rows==completed.rows
-    local why=Q.park(queue,completed,archived,lastBrake)
+    local why=Q.park(queue,completed,archived,lastBrake,car.position)
     if why then cancelQueue(why) else status='已回房 · 等待续测' end
   end
 end
@@ -695,23 +696,32 @@ local function advance(dt)
   local action,why=Q.step(q,dt,{
     eligible=visible and not guard() and sim.raceSessionType==ac.SessionType.Practice,
     car=ac.getCarID(0),track=ac.getTrackFullID('-'),focus=sim.isWindowForeground,
-    stopped=car.speedMs<.05,gas=car.gas,brake=car.brake,
+    speed=car.speedMs,x=car.position.x,z=car.position.z,
+    stopped=car.speedMs>=0 and car.speedMs<.05,gas=car.gas,brake=car.brake,
     pit=car.isInPit,menu=sim.isInMainMenu,paused=sim.isPaused,
     ready=not available(true) and drivingView()})
+  local function interrupt(why)
+    -- Preselect only unstarted items. No auto-resume after a cancellation.
+    selection={}
+    for i=q.pos,#q.items do selection[#selection+1]=q.items[i] end
+    cancelQueue(why)
+  end
   if action~=q.lastAction or not action then
-    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f'):format(
-      q.pos,q.phase,action or why,car.lapCount,tostring(car.isInPit),tostring(sim.isInMainMenu),car.speedMs,car.gas,car.brake))
+    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f age=%.3f distance=%.4f still=%.3f'):format(
+      q.pos,q.phase,action or why,car.lapCount,tostring(car.isInPit),tostring(sim.isInMainMenu),car.speedMs,car.gas,car.brake,
+      q.age,math.sqrt((car.position.x-q.x)^2+(car.position.z-q.z)^2),q.still))
     q.lastAction=action
   end
-  if not action then cancelQueue(why)
+  if not action then interrupt(why)
+  elseif action=='settle' then status='等待车身停稳'
   elseif action=='focus' then status='回到游戏继续'
   elseif action=='release' then status='等待刹车释放'
   elseif action=='enter' then
-    if not ac.tryToStart or not ac.tryToStart(false) then cancelQueue('进入驾驶失败') end
+    if not ac.tryToStart or not ac.tryToStart(false) then interrupt('进入驾驶失败') end
   elseif action=='launch' then
     lockWear=q.lock
     runBenchmark(q.items[q.pos],q.lock)
-    if not input then cancelQueue(status) end
+    if not input then interrupt(status) end
   else status=not drivingView() and '请切驾驶视角' or '已回房 · 等待续测' end
 end
 local function requestDrive()
@@ -1724,12 +1734,14 @@ local function responsive()
       if out.cancel then cancelQueue() end
       return
     end
-    if out.task then
+    if out.standard then
+      selection=Q.standard()
+    elseif out.task then
       Q.toggle(selection,out.task)
     elseif out.preset then
       selection=out.preset
     end
-    if out.task or out.preset then status='手动驾驶' end
+    if out.standard or out.task or out.preset then status='手动驾驶' end
     if out.lockWear~=nil then lockWear=out.lockWear end
     if out.manualLog then
       if manualLog then T.close(recorder,'manual stop')
@@ -1763,4 +1775,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.4.1')
+log('Ready 0.7.4.2')

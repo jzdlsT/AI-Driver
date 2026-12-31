@@ -97,3 +97,39 @@ assert(Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='6'}))
 assert(not Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='8'}))
 assert(Q.condition(q,'p','rain',1,{spec=P.modes[3],seed='8'}))
 print('PASS 63 queue combinations, order, seed, focus, failures and timeouts without session restart')
+
+local function afterPark()
+  local r=new()
+  assert(not Q.park(r,a,true,.55,{x=2,z=3}))
+  return r
+end
+local function sample(r,dt,speed,dx,brake,gas)
+  return step(r,dt,{speed=speed,stopped=speed<.05,x=2+(dx or 0),z=3,brake=brake or 0,gas=gas or 0})
+end
+for _,hz in ipairs({20,30,60,72,120,144}) do
+  for _,frames in ipairs({1,2,4,8}) do
+    q=afterPark()
+    for k=1,frames do assert(sample(q,1/hz,.157,.002)== 'settle' and q.still==0) end
+    for k=1,3*hz do
+      local result=sample(q,1/hz,0,.003)
+      if result=='launch' then assert(q.elapsed>=2 and q.still>=.75) break end
+      assert(result=='wait')
+    end
+    assert(q.phase=='run')
+  end
+end
+assert(not sample(afterPark(),.016,.5))
+assert(not sample(afterPark(),.016,.157,.13))
+assert(not sample(afterPark(),.016,.157,0,0,.12))
+assert(not sample(afterPark(),.016,.157,0,.7))
+assert(not sample(afterPark(),.016,.01,.16))
+q=afterPark()
+assert(sample(q,.016,.157)=='settle')
+assert(not sample(q,.016,.157,0,.1))
+q=afterPark()
+for k=1,5 do assert(sample(q,.1,.08)=='settle') end
+assert(not sample(q,.12,.08))
+q=afterPark()
+assert(sample(q,.7,0)=='wait')
+assert(not sample(q,.01,.157))
+print('PASS 24 bounded pit settling cases, gas, brake, displacement, continued or late movement')

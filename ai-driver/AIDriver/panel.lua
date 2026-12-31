@@ -140,7 +140,8 @@ local function actions(v,out,x,y,w,h,f,testing)
       box(x,y,w,h,card,6)
       text(x,y,w,h,'请勾选测试任务',f,dim,0,bold)
     else
-      local start=v.plan and v.plan.count>1 and ('开始 %d 项 · %d 圈'):format(v.plan.count,v.plan.total)
+      local start=v.plan and v.plan.standard and ('一键测试 · %d 圈'):format(v.plan.total)
+        or v.plan and v.plan.count>1 and ('开始 %d 项 · %d 圈'):format(v.plan.count,v.plan.total)
         or '开始测试 · '..(v.budget or 30)..' 圈'
       if button('bench_start',x,y,w,h,start,f+1,mint,navy) then out.act='benchmark' end
     end
@@ -263,11 +264,16 @@ local function drawer(v,out,p,x,y,w,avail,wide)
   local function tasks()
     local plan=v.plan
     if plan.count>1 then
+      text(x,y,w,r,plan.order,f,mint,0,bold) y=y+r
       text(x,y,w,r,'同场回房续测 · 需前台',f,alert,0,bold) y=y+r
+    end
+    if not plan.standard then
+      if button('standard',x,y,w,r,'恢复一键方案',f,card,mint) then out.standard=true end
+      y=y+r+5
     end
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
-    if button('preset1',x,y,bw,r,'标准对照',f,track,light) then out.preset={1,2,3} end
+    if button('preset1',x,y,bw,r,'三项对照',f,track,light) then out.preset={1,2,3} end
     if button('lines',x+bw+6,y,bw,r,'只测走线',f,track,light) then out.preset={2,3} end
     y=y+r+5
     local third=(w-12)/3
