@@ -142,7 +142,7 @@ end
 -- still applies its grip, pressure release, actuator and recovery limits.
 function L.apply(m,d,c,g,b,spare)
   d.liftPending,d.liftRoom=nil,0
-  if not m or not d.trials.ready or d.probe or c.v<12 or c.gear<1
+  if not m or not (d.trials or d.recalled).ready or d.probe or c.v<12 or c.gear<1
       or c.disconnected or c.assisted or d.locked or d.gap or d.urgent
       or c.unstable or (c.spin or 0)>.04 or d.slip>1 or abs(d.beta or 0)>.03
       or abs(d.error)>1.3 or abs(d.steer)>.16 or d.recovery or d.finishing

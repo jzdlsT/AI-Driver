@@ -20,6 +20,7 @@ local Tyres=require('./tyre_state')
 local Budget=require('./axle_budget')
 local Trace=require('./action_trace')
 local Trials=require('./trials')
+local LocalMemory=require('./practice_memory')
 local Corner=require('./corner_response')
 local Approach=require('./approach')
 local Archive=require('./stint_log')
@@ -419,6 +420,7 @@ local function gripCross(d,clean,attempt)
   if not t then return end
   local prior=t.mode
   local changed,review,usable=Tyres.cross(t,clean)
+  d.gripReview=changed or review or t.mode~='base'
   local q=t.stats
   local a=q.peak
   event(('grip lap=%d mode=%s review=%d evidence=%d/%d confidence=%.2f suggest=%d flips=%d/%d reopen=%d brakeMAE=%s n=%d'):format(
@@ -539,6 +541,12 @@ local function start(fromPit,resuming)
     event('transfer unavailable')
   end
   lapRisk={}
+  local recovered
+  if bench and bench.spec.recall then
+    local err
+    recovered,err=Protocol.recover(bench,track,trialLog)
+    if not recovered then status=err return end
+  end
   track.freeze=fixed
   if hand.mode=='training' and policy~='legacy' and policy~='self' and not fixed then track.search=Search.new(pace) end
   if policy~='legacy' and policy~='self' then track.vehicle.box=track.vehicle.box or {power={},down={}} end
@@ -559,8 +567,25 @@ local function start(fromPit,resuming)
   if track.dash then state.trace=Trace.new(ac.storage,journal and journal.id) end
   if track.dash then
     state.axles=Budget.new()
-    if not fixed then
+    if recovered then
+      state.recalled,state.corner=recovered,Corner.new(track.length,trialLog)
+      event(('local memory seed=%s cells=%d frozen'):format(bench.seed,bench.restored))
+    elseif fixed and bench then
+      -- Match transient safety feedback in the frozen controls and R.
+      state.corner=Corner.new(track.length,trialLog)
+    elseif not fixed then
       initLearners(state,profile)
+      if state.trials and bench and bench.spec.id=='A' then
+        bench.practice=state.trials.practice
+      elseif state.trials and not bench and not resuming and sim.raceSessionType==ac.SessionType.Practice then
+        local bucket=profile..':'..condition..':wear'..tostring(sim.tyreConsumptionRate)
+          ..(':ffb%.5f'):format(car.ffbMultiplier or 0)
+        local ok,store,n=pcall(LocalMemory.open,state.trials.practice,ac.storage,bucket)
+        if ok then
+          state.practiceStore=store
+          event('engineering local memory cells='..tostring(n))
+        else event('local memory unavailable') end
+      end
       state.tyres,state.gripBanks=Tyres.new(),{}
       Dash.checkpoint(track.dash)
     end
@@ -1050,6 +1075,7 @@ local function tick(dt)
     end
     if mismatch then
       if bench then bench.changed=true end
+      d.recalled,d.practiceStore=nil,nil
       d.changed,d.mixed,d.stable=true,true,0
     elseif d.changed then
       d.stable=d.stable+dt
@@ -1089,7 +1115,12 @@ local function tick(dt)
   end
   if d.corner and not d.mixed and not d.finishing and not d.pit and not d.stopAfter and not d.changed and not c.override then
     local ok,changed=pcall(Corner.observe,d.corner,d,c,dt)
-    if not ok then d.corner=nil experiment(d,Trials.abort,'profile')
+    if not ok then
+      if bench then bench.disabled=true end
+      d.corner,d.recalled=nil,nil
+      experiment(d,Trials.abort,'profile')
+    elseif changed and d.recalled then
+      Protocol.retreat(d.recalled,c.s*track.length,d.recovery and d.corner.approaches)
     elseif changed and d.trials and d.trials.ready then d.probe=nil experiment(d,Trials.invalidate,c.s*track.length,d.recovery and d.corner.approaches) end
   elseif d.changed then
     d.corner=nil
@@ -1242,6 +1273,7 @@ local function tick(dt)
   local crossed=car.lapCount~=d.lap
   local credited=false
   if beam then
+    if d.recalled then d.recalled.ready=true end
     if d.tyres then Tyres.resetLap(d.tyres) end
     if d.verifiedClock and not d.changed then d.mixed,d.verifiedClock=false,nil end
     if bench then bench.gapThis=nil end
@@ -1253,6 +1285,7 @@ local function tick(dt)
   end
   if car.lapCount~=d.lap then
     local used,why,saved=pace,'partial','skipped'
+    if d.recalled then d.recalled.ready=true end
     local covered,attempt,complete=LapClock.finish(d,car.lapCount,track.length)
     if d.goal>0 and car.lapCount~=d.lap+1 then
       d.finishing,d.dirty=true,true
@@ -1271,7 +1304,19 @@ local function tick(dt)
     end
     event(('verdict lap=%d gameValid=%s cuts=%s maxOut=%d recovery=%s'):format(
       car.lapCount,tostring(car.isLastLapValid),tostring(car.lastLapCutsCount),d.maxOut or 0,tostring(d.hadRescue==true))..' clean='..tostring(ok))
+    if attempt and d.practiceStore then
+      local success,n,err=pcall(LocalMemory.save,d,ok and not d.gripReview)
+      if not success or err then
+        event('local memory write failed')
+        d.practiceStore=nil
+      elseif n then event('local memory saved cells='..n) end
+    end
     if bench and attempt then
+      if bench.spec.id=='A' and d.attempts==bench.budget
+          and (not d.trials or d.trials.practice~=bench.practice or d.gripReview
+            or d.trials.disabled and not d.trials.budgetClosed) then
+        bench.practice=nil
+      end
       if not bench.spec.fixed and (not d.trials or d.trials.disabled and d.attempts<d.goal) then bench.disabled=true end
       local gap=bench.gapThis
       local wrote=pcall(Bench.lap,bench,d.attempts,car.previousLapTimeMs,timed,d.hadRescue,track.dash.model,
@@ -1679,7 +1724,7 @@ local function responsive()
   if active and recorder and recorder.failed and not d.finishing and not d.stopAfter and not d.recovery and not d.pit then caption='AI · 归档失败' end
   if bench and bench.wear.failed then caption='胎损变化 · 收车' end
   if not active and manualLog then caption='手动 · 录制中' end
-  local vm={budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,
+  local vm={budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,recall=spec.recall,
     between=queue~=nil and not active,
     wearLabel=label,canLock=allowed,lockWear=lockWear,archiveLabel=T.label(recorder),manualLog=manualLog,
     grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
@@ -1775,4 +1820,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.4.2')
+log('Ready 0.7.5')

@@ -354,7 +354,7 @@ function T.cross(t,model,valid,remaining,timed,beam)
     t.faults,t.stage=0,'探索'
     if t.practice.searching then
       t.rows={}
-      if remaining==0 then T.abort(t,'finish') end
+      if remaining==0 then T.abort(t,'finish') t.budgetClosed=true end
       return
     end
   end
@@ -374,7 +374,7 @@ function T.cross(t,model,valid,remaining,timed,beam)
     elseif remaining>0 then log(t,'discovery skipped reason=lap-budget remaining=%d',remaining) end
   end
   t.rows={}
-  if remaining==0 then T.abort(t,'finish') end
+  if remaining==0 then T.abort(t,'finish') t.budgetClosed=true end
 end
 
 local function finishPass(t,z)

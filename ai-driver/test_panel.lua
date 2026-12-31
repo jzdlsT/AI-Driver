@@ -252,7 +252,7 @@ interact()
 assert(labels['测试'])
 interact('tab_benchmark')
 interact()
-assert(labels['一键测试 · 70 圈'] and labels['A → B1 → B2 → A0'])
+assert(labels['一键测试 · 60 圈'] and labels['A → B1 → R'])
 interact('learn')
 interact()
 assert(labels['开始测试 · 40 圈'])
@@ -335,7 +335,7 @@ interact()
 assert(labels['开始 3 项 · 60 圈'] and labels['复测使用本轮 A 快照'])
 interact('preset2')
 interact()
-assert(labels['开始 6 项 · 140 圈'])
+assert(labels['开始 7 项 · 150 圈'])
 interact('bench_start')
 interact()
 assert(last.serial==1 and labels['请选离线单车练习'])
@@ -388,7 +388,16 @@ end
 game.raceSessionType,game.tyreConsumptionRate=1,0
 car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
 local function complete()
-  if report.spec.id=='A' then report.dash.model.n=20 end
+  if report.spec.id=='A' then
+    report.dash.model.n=20
+    local c=report.practice.cells[0]
+    c.base,c.value,c.visits,c.pending=1.25,1.65,2,true
+  elseif report.spec.recall then
+    assert(driver.recalled and not driver.trials and not driver.recalled.ready)
+    local c=driver.recalled.practice.cells[0]
+    assert(c.base==1.25 and c.value==1.25 and not c.pending and report.restored==1)
+    report.recallSeconds,report.gainSeconds=95,70
+  end
   for i=1,report.budget do B.lap(report,i,110000+i,true,false,report.dash.model,true) end
   driver.finishing=true
   car.lapCount=car.lapCount+report.budget+1
@@ -503,7 +512,7 @@ interact('tab_benchmark')
 interact('preset2')
 interact('bench_start')
 local baseline=car.lapCount
-for i,id in ipairs({'A','B1','B2','C','C30','A0'}) do
+for i,id in ipairs({'A','B1','B2','C','C30','A0','R'}) do
   assert(report.spec.id==id and report.n==0 and driver.lap==baseline,id..' '..table.concat(logs,' '):sub(-200))
   assert(driver.attempts==0 and not driver.lastCross)
   local clock=require('./lap_clock')
@@ -515,24 +524,24 @@ for i,id in ipairs({'A','B1','B2','C','C30','A0'}) do
   complete()
   advance()
 end
-assert(last.serial==18 and last.state=='完成' and car.lapCount==baseline and restarts==0)
-print('PASS all six tasks, 140 synthetic attempts plus 6 outlaps, cumulative lap count and no restart')
+assert(last.serial==19 and last.state=='完成' and car.lapCount==baseline and restarts==0)
+print('PASS all seven tasks, 150 synthetic attempts plus 7 outlaps, cumulative lap count and no restart')
 
 -- One press, real queue and release callbacks, synthetic times. Replay both
--- observed handoffs, including the last one from B2 to A0.
+-- observed handoffs, including the last one from B1 to R.
 interact('tab_benchmark')
 interact('standard')
 interact()
-assert(labels['一键测试 · 70 圈'])
+assert(labels['一键测试 · 60 圈'])
 local archived=closed
 interact('bench_start')
-for i,id in ipairs({'A','B1','B2','A0'}) do
-  assert(last.serial==18+i and report.spec.id==id and report.n==0,id..' '..table.concat(logs,' '):sub(-215))
+for i,id in ipairs({'A','B1','R'}) do
+  assert(last.serial==19+i and report.spec.id==id and report.n==0,id..' '..table.concat(logs,' '):sub(-215))
   assert(driver.attempts==0 and not driver.lastCross and driver.lap==baseline)
-  if i==2 or i==3 then assert(report.seed=='19') end
+  if i==2 or i==3 then assert(report.seed=='20') end
   baseline=baseline+report.budget+1
   complete()
-  if i<4 then
+  if i<3 then
     car.brake=.55
     timer=timer+.014
     script.update(.014)
@@ -540,14 +549,15 @@ for i,id in ipairs({'A','B1','B2','A0'}) do
     timer=timer+.016
     script.update(.016)
     interact()
-    assert(labels['等待车身停稳'] and last.serial==18+i)
+    assert(labels['等待车身停稳'] and last.serial==19+i)
     car.speedMs=0
     advance()
   end
 end
 advance()
-assert(closed==archived+4 and last.serial==22 and last.state=='完成' and car.lapCount==baseline and restarts==0)
-print('PASS one-click A B1 B2 A0, 70 attempts, 4 archives, 14 ms brake and 16 ms pit speed replay')
+assert(report.retention=='达标' and report.vsB==0 and report.vsA==-35)
+assert(closed==archived+3 and last.serial==22 and last.state=='完成' and car.lapCount==baseline and restarts==0)
+print('PASS one-click A B1 R, 60 attempts, 3 archives, 14 ms brake and 16 ms pit speed replay')
 interact('tab_benchmark')
 interact('bench_start')
 complete()
@@ -557,5 +567,5 @@ advance()
 car.position.x=x
 interact('tab_benchmark')
 interact()
-assert(labels['开始 3 项 · 30 圈'] and labels['B1 → B2 → A0'] and last.serial==23)
+assert(labels['开始 2 项 · 20 圈'] and labels['B1 → R'] and last.serial==23)
 print('PASS real displacement cancels, only unstarted tasks preselected, no silent restart')

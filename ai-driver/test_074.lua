@@ -21,13 +21,13 @@ local function parked()
   assert(not Q.park(q,a,true))
   return q
 end
-for mask=1,63 do
+for mask=1,127 do
   local l={}
-  for i=1,6 do if math.floor(mask/2^(i-1))%2==1 then Q.toggle(l,i) end end
+  for i=1,7 do if math.floor(mask/2^(i-1))%2==1 then Q.toggle(l,i) end end
   local q=Q.new(l,false,'evo','z')
   l[1]=nil
   for j,i in ipairs(q.items) do
-    local b={result='完成',spec=P.modes[i],id=8,wear={},outcome='已保存 #8',seed='8',pair='待另一组'}
+    local b={result='完成',spec=P.modes[i],id=8,wear={},outcome='已保存 #8',seed='8',pair='待另一组',retention='达标'}
     assert(not Q.condition(q,'profile','same',1,b))
     local done=Q.park(q,b,true)
     if j==#q.items then assert(done=='队列完成')
@@ -96,7 +96,7 @@ q=parked()
 assert(Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='6'}))
 assert(not Q.condition(q,'p','dry',1,{spec=P.modes[2],seed='8'}))
 assert(Q.condition(q,'p','rain',1,{spec=P.modes[3],seed='8'}))
-print('PASS 63 queue combinations, order, seed, focus, failures and timeouts without session restart')
+print('PASS 127 queue combinations, order, seed, focus, failures and timeouts without session restart')
 
 local function afterPark()
   local r=new()

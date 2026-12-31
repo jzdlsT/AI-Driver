@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.4.2',budget=30}
+local B={version='0.7.5',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -16,6 +16,16 @@ local function report(b)
     add('胎损',b.wear.failed and '锁定失效' or b.wear.label)
     if b.wear.active then add('里程写入次数',b.wear.count) end
     if b.seed then add('车辆快照','#'..b.seed) end
+    if b.savedCells then add('已存经验段',b.savedCells) end
+    if b.restored then
+      add('恢复经验段',b.restored)
+      add('前五记忆启用',('%.1f s'):format(b.recallSeconds or 0))
+      add('前五预判修正',('%.1f s'):format(b.gainSeconds or 0))
+      add('前五踏板修正',('%.1f s'):format(b.pedalSeconds or 0))
+      add('前五 − A 末五',delta(b.vsA))
+      add('前五 − B1 前五',delta(b.vsB))
+      add('差距 ≤ 2 秒',b.retention or '待验证')
+    end
     if b.outcome then add('快照状态',b.outcome) end
     if b.pair then add('B2 − B1',b.pair) add('配对圈数',b.pairsClean or 0) end
   end
@@ -155,6 +165,11 @@ end
 -- Count requested corrections separately from their downstream authority.
 function B.response(b,d,dt)
   if not b or b.result~='进行中' or d.pit or d.recovery or d.finishing or dt<=0 or dt>.12 then return end
+  if b.n<5 and d.recalled and d.practice==d.recalled.practice then
+    b.recallSeconds=(b.recallSeconds or 0)+dt
+    if (d.constraintGain or 1)>1.00001 then b.gainSeconds=(b.gainSeconds or 0)+dt end
+    if d.pedal063 then b.pedalSeconds=(b.pedalSeconds or 0)+dt end
+  end
   local a=d.axles
   b.previewTime=(b.previewTime or 0)+(a and a.forecast and dt or 0)
   b.pickupN=(b.pickupN or 0)+(a and a.forecast and (a.feedGas or 0)>.001 and 1 or 0)

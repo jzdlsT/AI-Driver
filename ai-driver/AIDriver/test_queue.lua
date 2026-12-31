@@ -1,7 +1,7 @@
 -- Session-local only. Never resume control from disk or after an app reload.
 local P=require('./protocol')
 local Q={}
-function Q.standard() return {1,2,3,6} end
+function Q.standard() return {1,2,7} end
 local function standard(list)
   local ids=Q.standard()
   if #list~=#ids then return false end
@@ -43,6 +43,8 @@ function Q.park(q,b,archived,lastBrake,position)
   if b.spec.id=='A' then
     if b.outcome~='已保存 #'..b.id then return b.outcome or '缺少 A 快照' end
     q.seed=tostring(b.id)
+  elseif b.spec.recall then
+    if not b.retention then return b.outcome or '记忆复测失败' end
   elseif b.spec.paired and not b.pair then return b.outcome or '复测失败' end
   if q.pos==#q.items then return '队列完成' end
   q.pos,q.phase,q.elapsed,q.still=q.pos+1,'parked',0,0

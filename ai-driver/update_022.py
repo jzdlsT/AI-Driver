@@ -13,6 +13,7 @@ FILES=('manifest.ini','AIDriver.lua','driver.lua')
 
 
 RELEASES = {
+    '0.7.5': 'bb7e5a92cb4ea4c7125370cbd447382ad3606d6763b0cbb1b277bd993554b292',
     '0.7.4.2': '78ed876d5fe9238f137c3164a6c1b36cf5e602654746e05a36b51d0806da3ed1',
     '0.7.4.1': '2457b61d67613266e37bb4446aae780a6c792816364bb1ec62e789f821102f55',
     '0.7.4': 'e0e7529c2313cbff33cd376b8bc84c533136cc423aad4a06a83513fda22cccec',

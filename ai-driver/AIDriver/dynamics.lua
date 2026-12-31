@@ -91,7 +91,7 @@ local function bounds(d,c,i,u,ay,ax,base,aero)
           local at=c.s*t.length+s
           local confirmed=Practice.factor(d.practice,at,true)
           local proposal=Practice.factor(d.practice,at)
-          if d.trials.restore then
+          if d.trials and d.trials.restore then
             confirmed=1+(confirmed-1)*d.trials.restore
             proposal=confirmed
           end
@@ -318,12 +318,13 @@ function M.step(d,c,dt,i,u)
   local factor=clamp(c.grip,.35,1)*(d.condition or 1)^2
   local base,aero,ay,ax,stopFactor
   if t.policy=='self' then
-    local tests=d.trials
+    local tests=d.trials or d.recalled
     d.practice=tests and (tests.ready or tests.restore) and not tests.disabled and not tests.paused
       and not d.dirty and not d.changed and (not d.mixed or d.verifiedClock) and not d.recovery
       and not d.finishing and not d.stopAfter and not c.pit and not c.override and c.out<4
       and (not d.merging and c.out==0 or not c.unstable and abs(d.beta or 0)<.04
         and (d.slip or 0)<1.03 and (d.diverging or 0)<.65 and not d.gap) and tests.practice or nil
+    if d.recalled and (d.gap or d.shiftFault or d.locked or c.disconnected or c.unstable or not d.corner) then d.practice=nil end
     if tests and tests.restore and d.merging and not d.replanned then d.practice=nil end
     d.readOnly=d.merging or c.out>0 or tests and tests.restore
     follow(d,c,dt)

@@ -273,12 +273,12 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
-    if button('preset1',x,y,bw,r,'三项对照',f,track,light) then out.preset={1,2,3} end
+    if button('preset1',x,y,bw,r,'走线全测',f,track,light) then out.preset={1,2,3} end
     if button('lines',x+bw+6,y,bw,r,'只测走线',f,track,light) then out.preset={2,3} end
     y=y+r+5
     local third=(w-12)/3
     if button('learn',x,y,third,r,'固定线',f,track,light) then out.preset={1} end
-    if button('preset2',x+third+6,y,third,r,'全选',f,track,light) then out.preset={1,2,3,4,5,6} end
+    if button('preset2',x+third+6,y,third,r,'全选',f,track,light) then out.preset={1,2,3,4,5,6,7} end
     if button('preset3',x+2*third+12,y,third,r,'清空',f,track,light) then out.preset={} end
     y=y+r+gap
     for i,s in ipairs(v.modes) do
@@ -297,7 +297,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       text(x+w-right,y,right-9,h,s.laps..' 圈',fs,n and mint or light,1,bold)
       y=y+h+5
     end
-    if plan.rank[2] or plan.rank[3] then
+    if plan.rank[2] or plan.rank[3] or plan.rank[7] then
       text(x,y,w,r,plan.rank[1] and '复测使用本轮 A 快照' or '复测需已有同条件 A 快照',f,blue,0)
       y=y+r
     end
@@ -357,7 +357,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         ui.setCursor(vec2(x,y)) ui.dummy(vec2(1,2))
         return
       end
-      row('学习起点',v.paired and '冻结 A 组快照' or '独立冷启动')
+      row('学习起点',v.recall and '车辆＋局部记忆' or v.paired and '冻结 A 组快照' or '独立冷启动')
       row('计时检查点',v.budget==10 and '1 / 5 / 10' or '1 / 5 / 10 / '..(v.budget or 30))
       row('出场圈','不计入')
       row('无效圈','计入尝试')

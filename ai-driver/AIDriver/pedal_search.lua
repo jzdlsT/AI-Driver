@@ -69,7 +69,7 @@ end
 function S.apply(m,d,c,g,b,spare,brake)
   d.pedal063,d.pending063,d.pedalBlock=nil,nil,nil
   if m then d.pedalBlock="state" end
-  if not m or not d.trials.ready or d.probe or c.v<10
+  if not m or not (d.trials or d.recalled).ready or d.probe or c.v<10
       or c.disconnected or c.assisted or c.gear<1 or d.locked or d.gap
       or c.unstable or (c.spin or 0)>.04 or d.slip>1 or abs(d.beta or 0)>.03
       or abs(d.error)>1.3 or abs(d.steer)>.14 then return g,b end
