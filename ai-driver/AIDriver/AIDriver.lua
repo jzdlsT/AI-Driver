@@ -918,7 +918,14 @@ end
 local function tick(dt)
   if state.finishing and car.isInPit and car.speedMs<.05 then release('Parked in pits') return end
   local reason=available()
-  if reason then release(reason) return end
+  if reason then
+    if reason=='Enter cockpit' then
+      ac.log(('AD unavailable paused=%s menu=%s live=%s dt=%s'):format(
+        tostring(sim.isPaused),tostring(sim.isInMainMenu),tostring(sim.isLive),tostring(dt)))
+    end
+    release(reason)
+    return
+  end
   if dt<=0 then
     if state.t.dash then Dash.interrupt(state.t.dash,'clock') end
     if dt<0 then experiment(state,Trials.gate,'clock-gap',0,false) end
@@ -1478,6 +1485,40 @@ local function clearStraight()
   end
   return true
 end
+-- A game pause suspends the current override only. Never create an
+-- override here: release, reset, hiding the app and session changes win.
+local function pauseFrame(d,dt)
+  local p=d.gamePause
+  local reason=guard()
+  if reason then release(reason) return end
+  if not p then
+    p={car=ac.getCarID(0),layout=ac.getTrackFullID('-'),kind=sim.raceSessionType,
+      stamp=car.timestamp,lap=car.lapCount}
+    d.gamePause=p
+    log('Pause held lap='..tostring(p.lap))
+  end
+  if p.car~=ac.getCarID(0) or p.layout~=ac.getTrackFullID('-') or p.kind~=sim.raceSessionType then
+    release('Session reset')
+    return
+  end
+  if sim.isPaused then return end
+  -- AC can still be rebuilding the physics timer on the first resume frames.
+  if not sim.isLive and not sim.isInMainMenu then
+    p.wait=(p.wait or 0)+math.min(.1,math.max(dt,0))
+    if p.wait<.3 then return end
+  end
+  d.gamePause=nil
+  if p.lap~=car.lapCount and p.lap+1~=car.lapCount then
+    release('Session reset')
+    return
+  end
+  -- Ignore a render-time pause only if the physics clock proves that
+  -- little or no simulation time elapsed. Preserve actual clock gaps.
+  local span=p.stamp and car.timestamp and car.timestamp-p.stamp
+  if dt>.2 and span and span>=0 and span<=200 then dt=span*.001 end
+  log(('Pause ended lap=%s physics_ms=%s'):format(tostring(car.lapCount),tostring(span)))
+  return dt
+end
 local function update(dt)
   if visible then
     local ok,pressed=pcall(Controls.press,hand,sim.isWindowForeground)
@@ -1488,6 +1529,10 @@ local function update(dt)
     end
   end
   if queue and not state then advance(dt) return end
+  if state and input and (sim.isPaused or state.gamePause) then
+    dt=pauseFrame(state,dt)
+    if not dt then return 0 end
+  end
   if hand.waiting then
     if not visible or not sim.isWindowForeground or available() or not track
       or ac.getCarID(0)~=track.carID or ac.getTrackFullID('-')~=track.layout then
@@ -1522,16 +1567,20 @@ local function update(dt)
   end
   if not state then return end
   tick(dt)
+  return dt
 end
 function script.update(dt)
-  local ok,err=pcall(update,dt)
-  pcall(Pedals.sample,history,dt,car.gas,car.brake,sim.isPaused or sim.isInMainMenu or not sim.isLive)
-  if not ok then release(tostring(err)) end
+  local ok,result=pcall(update,dt)
+  if not ok then release(tostring(result))
+  elseif result then dt=result end
+  if not sim.isPaused and not (state and state.gamePause) then
+    pcall(Pedals.sample,history,dt,car.gas,car.brake,sim.isInMainMenu or not sim.isLive)
+  end
   if recorder and not recorder.closed and not recorder.failed then
     if guard() then T.close(recorder,'ineligible')
     elseif input and state or recorder.manual then T.step(recorder,dt,state,car,sim,input,state and sectors) end
   end
-  if shadow and state and input and dt>0 then
+  if shadow and state and input and dt>0 and not sim.isPaused then
     local sampled,why=pcall(Observer.sample,shadow,state,car,sim,input,dt)
     if not sampled then
       pcall(Observer.close,shadow,'error')
@@ -1646,7 +1695,7 @@ local function classic(dt)
   else
     ui.text(('基准 %s %s   节奏 %.3f'):format(clock(ref and ref.ms or 0),phase or '',pace or .92))
   end
-  ui.textWrapped(policy=='self' and '后台座舱继续标定  /  暂停游戏或关闭面板退出' or '后台继续驾驶  /  暂停或关闭面板退出')
+  ui.textWrapped('游戏暂停保留进度，关闭面板退出驾驶')
 end
 -- Responsive dashboard. Keep the old view for older CSP builds without
 -- DirectWrite. The driver still owns all authority and action transitions.
@@ -1724,6 +1773,7 @@ local function responsive()
   if active and recorder and recorder.failed and not d.finishing and not d.stopAfter and not d.recovery and not d.pit then caption='AI · 归档失败' end
   if bench and bench.wear.failed then caption='胎损变化 · 收车' end
   if not active and manualLog then caption='手动 · 录制中' end
+  if (active or queue) and sim.isPaused then caption='已暂停 · 继续游戏恢复' end
   local vm={budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,recall=spec.recall,
     between=queue~=nil and not active,
     wearLabel=label,canLock=allowed,lockWear=lockWear,archiveLabel=T.label(recorder),manualLog=manualLog,
@@ -1820,4 +1870,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.5')
+log('Ready 0.7.5.1')

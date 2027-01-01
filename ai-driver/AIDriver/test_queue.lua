@@ -69,11 +69,18 @@ function Q.step(q,dt,s)
   q.releaseBrake=held and math.min(q.releaseBrake,s.brake) or 0
   -- A pit teleport can briefly report speed even after the first stop.
   -- Veto actual travel, including slow creep between stationary readings.
+  if s.paused then dt=0 end
   q.age=q.age+dt
   if q.x then
     if not s.x or not s.z or not ((s.x-q.x)^2+(s.z-q.z)^2<=.12^2) then
       return nil,'车位已变化'
     end
+  end
+  if s.paused then
+    -- Re-arm both the real-time sample and the stationary interval.
+    -- No timeout, menu request or launch while the game is paused.
+    q.stamp,q.still=nil,0
+    return 'wait'
   end
   if not s.stopped then
     if not q.x or not s.speed or not (s.speed>=0 and s.speed<.5)
@@ -94,7 +101,7 @@ function Q.step(q,dt,s)
     if q.elapsed>3 then return nil,'刹车未释放' end
     return 'release'
   end
-  if not s.ready or s.paused or dt>.25 then q.still=0 return 'wait' end
+  if not s.ready or dt>.25 then q.still=0 return 'wait' end
   q.still=q.still+math.min(dt,.1)
   if q.elapsed>=2 and q.still>=.75 then
     q.phase='run'

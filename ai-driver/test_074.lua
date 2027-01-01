@@ -133,3 +133,13 @@ q=afterPark()
 assert(sample(q,.7,0)=='wait')
 assert(not sample(q,.01,.157))
 print('PASS 24 bounded pit settling cases, gas, brake, displacement, continued or late movement')
+
+q=parked()
+for k=1,18 do assert(step(q,.1)=='wait') end
+local elapsed=q.elapsed
+assert(step(q,90,{paused=true,menu=true})=='wait')
+assert(q.elapsed==elapsed and q.still==0 and not q.started)
+for k=1,7 do assert(step(q,.1)=='wait') end
+assert(step(q,.1)=='launch')
+assert(not step(parked(),90,{paused=true,gas=.12}))
+print('PASS pit pause freezes menu and timeout, resumes after fresh neutral interval')

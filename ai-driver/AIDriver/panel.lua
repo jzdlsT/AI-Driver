@@ -497,7 +497,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     if v.shadow then text(x,y,w,r,v.shadow,f-2,dim) y=y+r end
     thin(x,y,w)
-    text(x,y,w,r,'暂停游戏或关闭面板将退出驾驶',f-2,alert)
+    text(x,y,w,r,'暂停保留进度，关闭面板退出驾驶',f-2,alert)
     y=y+r
     text(x,y,w,r,v.policy=='self' and '工程版 · 后台座舱可标定' or '对照策略 · 后台继续驾驶',f-2,dim)
     y=y+r

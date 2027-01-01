@@ -148,9 +148,9 @@ local game={isOnlineRace=false,carsCount=1,raceSessionType=4,trackLengthM=628.3,
 local car={physicsAvailable=true,gear=1,gas=0,brake=0,wheelsOutside=0,splinePosition=0,
   speedMs=0,speedKmh=0,steer=0,lapCount=0,autoShift=true,autoClutch=true}
 car.wheels={[0]={},[1]={},[2]={},[3]={}}
-local saved,logs,onSession={},{},nil
+local saved,logs,onSession,onJump={},{},nil,nil
 ac={getSim=function() return game end,getCar=function() return car end,SessionType={Hotlap=4,Practice=1},
-  onRelease=noop,onCarJumped=noop,onSessionStart=function(cb) onSession=cb end,log=function(msg) logs[#logs+1]=msg end,
+  onRelease=noop,onCarJumped=function(_,cb) onJump=cb end,onSessionStart=function(cb) onSession=cb end,log=function(msg) logs[#logs+1]=msg end,
   getCarID=function() return 'abarth500' end,getTrackFullID=function() return 'fixture' end,
   getTyresName=function() return 'M' end,hasTrackSpline=function() return true end,
   trackProgressToWorldCoordinate=function(s) return {x=100*math.cos(s*math.pi*2),z=100*math.sin(s*math.pi*2)} end,
@@ -542,6 +542,12 @@ for i,id in ipairs({'A','B1','R'}) do
   baseline=baseline+report.budget+1
   complete()
   if i<3 then
+    car.brake=.55 -- residual braking already present at suspension
+    game.isPaused,game.isLive,game.isInMainMenu=true,false,true
+    local calls=enters
+    for k=1,4 do timer=timer+60 script.update(0) end
+    assert(enters==calls and last.serial==19+i)
+    game.isPaused,game.isLive,game.isInMainMenu=false,true,false
     car.brake=.55
     timer=timer+.014
     script.update(.014)
@@ -569,3 +575,72 @@ interact('tab_benchmark')
 interact()
 assert(labels['开始 2 项 · 20 圈'] and labels['B1 → R'] and last.serial==23)
 print('PASS real displacement cancels, only unstarted tasks preselected, no silent restart')
+
+-- Replay a pause after eight completed laps, while braking on the ninth.
+-- Use the real script.update, controller and report, a flat fixture track
+-- and synthetic host clocks. No new controls or storage should be opened.
+again()
+local serial,oldClosed,oldInput,oldDriver=last.serial,closed,ctrl,driver
+report.dash.model.n=20
+for j=1,8 do B.lap(report,j,140000-j*1000,true,false,report.dash.model,true) end
+driver.pit,driver.dirty,driver.attempts=nil,false,8
+car.isInPit,car.lapCount,car.timestamp=false,9,1300738.64
+driver.lap,driver.brake,driver.gas=9,.2787,0
+ctrl.brake,ctrl.gas,ctrl.steer=.2787,0,-.0277
+car.speedKmh,car.speedMs,car.gear,car.rpm=201.29,201.29/3.6,4,8078
+car.splinePosition=.697
+local a=car.splinePosition*math.pi*2
+car.position={x=100*math.cos(a),y=0,z=100*math.sin(a)}
+car.look={x=-math.sin(a),z=math.cos(a)}
+car.acceleration={x=0}
+for i=0,3 do car.wheels[i]={load=3000,ndSlip=.3,surfaceGrip=1,slipRatio=0} end
+report.lastStamp=car.timestamp
+local function pause()
+  local elapsed=driver.time
+  game.isPaused,game.isLive=true,false
+  for _,dt in ipairs({0,.016,5,90}) do script.update(dt) end
+  interact()
+  assert(labels['已暂停 · 继续游戏恢复'] and driver.time==elapsed,table.concat(logs,' '):sub(-220))
+  assert(report.result=='进行中' and oldClosed==closed and ctrl==oldInput and driver==oldDriver)
+  assert(report.n==8 and driver.attempts==8 and last.serial==serial)
+end
+pause()
+assert(ctrl.brake==.2787 and ctrl.steer==-.0277 and ctrl.gas==0)
+game.isPaused=false
+script.update(0)
+script.update(.033)
+assert(driver.gamePause and report.result=='进行中')
+game.isLive=true
+car.timestamp=car.timestamp+16
+local startTime=driver.time
+script.update(90)
+assert(report.result=='进行中' and not driver.gamePause,table.concat(logs,' '):sub(-300))
+assert(math.abs(driver.time-startTime-.016)<.00001 and not report.gapThis)
+pause()
+game.isPaused,game.isLive=false,true
+car.timestamp=car.timestamp+320
+script.update(.32)
+assert(report.gapThis and ctrl==oldInput and report.n==8)
+pause()
+interact('manual')
+game.isPaused,game.isLive=false,true
+script.update(.02)
+assert(last.state=='中断' and closed==oldClosed+1 and last.serial==serial)
+car.isInPit,car.speedKmh,car.speedMs,car.brake,car.gas=true,0,0,0,0
+for _,stop in ipairs({'jump','reset','hidden','replay','online','menu'}) do
+  again()
+  game.isPaused,game.isLive=true,false
+  script.update(0)
+  if stop=='jump' then onJump()
+  elseif stop=='reset' then onSession(0,true)
+  elseif stop=='hidden' then script.windowHidden()
+  elseif stop=='replay' then game.isReplayActive=true
+  elseif stop=='online' then game.isOnlineRace=true
+  else game.isPaused,game.isInMainMenu=false,true end
+  script.update(.016)
+  game.isReplayActive,game.isOnlineRace,game.isInMainMenu=false,false,false
+  game.isPaused,game.isLive=false,true
+  advance()
+  assert(last.state=='中断',stop)
+end
+print('PASS pause on lap 9, clock reset, genuine gap, pit wait, manual, hidden, car/session reset and eligibility')
