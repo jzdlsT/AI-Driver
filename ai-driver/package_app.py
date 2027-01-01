@@ -36,6 +36,36 @@ FILES=FILES_074+('practice_memory.lua',)
 AC=Path(r'D:\SteamLibrary\steamapps\common\assettocorsa')
 REL=Path('apps/lua/AIDriver')
 OUT=HERE.parent/'build/ai'
+def game_path():
+    """Use Steam's registered local installation. Do not guess between copies."""
+    import os
+    specified = os.environ.get('AI_DRIVER_AC_PATH')
+    if specified:
+        path = Path(specified)
+        if not path.is_absolute() or str(path).startswith('\\\\') or not (path/'acs.exe').is_file():
+            raise ValueError('Check AI_DRIVER_AC_PATH (absolute local AC folder required)')
+        return path
+    if os.name != 'nt':
+        return AC
+    import winreg
+    locations = set()
+    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                    r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 244210',
+                    0, winreg.KEY_READ | view) as key:
+                path = Path(winreg.QueryValueEx(key, 'InstallLocation')[0])
+            if path.is_absolute() and not str(path).startswith('\\\\') and (path/'acs.exe').is_file():
+                locations.add(path)
+        except OSError:
+            continue
+    if (AC/'acs.exe').is_file():
+        locations.add(AC)
+    if len(locations)>1:
+        raise ValueError('Multiple AC folders. Set AI_DRIVER_AC_PATH to one local game folder.')
+    return next(iter(locations), AC)
+
+
 def package():
     OUT.mkdir(exist_ok=True,parents=True)
     manifest=(HERE/'AIDriver/manifest.ini').read_text(encoding='utf-8')

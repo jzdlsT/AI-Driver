@@ -6,17 +6,24 @@ import re
 
 ROOT = Path(__file__).resolve().parent
 AC = Path(r"D:\SteamLibrary\steamapps\common\assettocorsa")
-def load_track(folder):
+def read_track(folder):
     data=(folder/"ai/fast_lane.ai").read_bytes()
     version,n=struct.unpack_from("<ii",data)
-    assert version==7 and n>=50
+    if version!=7 or n<50 or 20+92*n>len(data):
+        raise ValueError("Unsupported or incomplete lane")
     records=[struct.unpack_from("<4fi",data,16+20*i) for i in range(n)]
-    assert struct.unpack_from("<i",data,16+20*n)[0]==n
+    if struct.unpack_from("<i",data,16+20*n)[0]!=n:
+        raise ValueError("Missing lane widths")
     sides=[struct.unpack_from("<ff",data,20+20*n+72*i+20) for i in range(n)]
     xy=[(v[0],v[2]) for v in records]
     s=[0.]
     for a,b in zip(xy,xy[1:]+xy[:1]):
         s.append(s[-1]+math.dist(a,b))
+    return xy,sides,s
+
+def load_track(folder):
+    xy,sides,s=read_track(folder)
+    n=len(xy)
     def point(distance):
         i=bisect.bisect_right(s,distance)-1
         k=(distance-s[i])/(s[i+1]-s[i])
