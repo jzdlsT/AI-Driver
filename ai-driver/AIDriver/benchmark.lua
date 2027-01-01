@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.5.3',budget=30}
+local B={version='0.7.5.4',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -27,6 +27,7 @@ local function report(b)
       add('前五 − B1 前五',delta(b.vsB))
       add('差距 ≤ 2 秒',b.retention or '待验证')
     end
+    if b.spec.id=='B1' and b.vsB then add('R − B1 前五',delta(b.vsB)) end
     if b.outcome then add('快照状态',b.outcome) end
     if b.pair then add('B2 − B1',b.pair) add('配对圈数',b.pairsClean or 0) end
   end

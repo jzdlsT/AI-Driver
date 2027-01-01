@@ -27,14 +27,21 @@ end
 function Q.new(list,lock,car,track)
   local items={}
   for n,i in ipairs(list) do items[n]=i end
-  return {items=items,pos=1,lock=lock,car=car,track=track,phase='run'}
+  local rank=Q.summary(items).rank
+  return {items=items,pos=1,lock=lock,car=car,track=track,phase='run',
+    comparison=rank[2] and rank[7] and {} or nil}
+end
+-- Armed only by a successful foreground start, never persisted. A later
+-- position and an anchor require a completed, archived return to the pits.
+function Q.continuing(q)
+  return q and q.armed and q.pos>1 and q.signature~=nil and q.x~=nil and q.z~=nil
 end
 function Q.condition(q,key,condition,gain,b)
   local signature=key..':'..condition..(':ffb%.5f'):format(gain or 0)
   if q.signature and q.signature~=signature then return '起始条件已变化' end
   if b.spec.paired and q.seed and b.seed~=q.seed then return 'A 快照已变化' end
   q.signature=signature
-  if b.spec.paired then q.seed=b.seed end
+  if b.spec.paired then q.seed,b.comparison=b.seed,q.comparison end
 end
 function Q.park(q,b,archived,lastBrake,position)
   if not archived then return '归档失败' end
@@ -101,7 +108,7 @@ function Q.step(q,dt,s)
     q.sx,q.sz,q.still=nil,nil,0
     return 'settle'
   end
-  if not s.focus then q.still=0 return 'focus' end
+  if not s.focus and not Q.continuing(q) then q.still=0 return 'focus' end
   q.elapsed=q.elapsed+dt
   if q.elapsed>20 then return nil,'切换超时' end
   if s.menu then

@@ -417,7 +417,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     local plan=v.plan
     if plan.count>1 then
       text(x,y,w,r,plan.order,f,mint,0,bold) y=y+r
-      text(x,y,w,r,'同场回房续测 · 需前台',f,alert,0,bold) y=y+r
+      text(x,y,w,r,'前台启动 · 后台自动续测',f,alert,0,bold) y=y+r
     end
     if not plan.standard then
       if button('standard',x,y,w,r,'恢复一键方案',f,card,mint) then out.standard=true end
@@ -537,7 +537,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         y=y+h+gap
       end
       stat(history and '历史最快' or '本次最快',b.rows:match('有效最快|([^\n]+)') or '—',history and blue or mint)
-      local summary={'计时尝试','有效 / 无效','结束原因','最优连续五圈','版本'}
+      local summary={'计时尝试','有效 / 无效','结束原因','最优连续五圈','R − B1 前五','前五 − B1 前五','版本'}
       local shown={['有效最快']=true}
       for _,key in ipairs(summary) do
         local value=b.rows:match(key..'|([^\n]+)')

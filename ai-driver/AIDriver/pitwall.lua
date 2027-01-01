@@ -99,8 +99,8 @@ end
 
 -- SHA-256 values for the packaged payload excluding this checksum holder.
 local files={
-  ['manifest.ini']='05946d7fa2a1120833e86e4e36383d4e5f039c01fb60c1c2452752207852718d',
-  ['AIDriver.lua']='c634bd7af710b8d964027f8cc46c8188793aa7337588b202de9d805b52c141e9',
+  ['manifest.ini']='1cbb367e0c4115f706f0b67d873e5eb77e69ec67402433a1d1bb0a966835f58e',
+  ['AIDriver.lua']='e60d26b9717bfe8716a8771a1e564457d7318b73233d53827ccacc40bd17b2fe',
   ['driver.lua']='e475e4b8e5529a548d32533f667b77eb174dcb10fadef4744cf0ac6d9d11ca59',
   ['experience.lua']='1b570dd294aef60c764f8d2fdd39d8e010db159934552d702fe1710b62b586f1',
   ['racing_line.lua']='7aec22dd7be7ac09c7f0d0d1f3cd1fdbc5dd2fbd9ada222cb1f9c0572dcf5112',
@@ -117,7 +117,7 @@ local files={
   ['corridor.lua']='75f0d91160e7c188d02caf5380204c12d2439237c70a4dfd2a9aa59623942a98',
   ['response.lua']='d963ad93025876934789e53345c8e046178fa3c4db04ebb68970ae71c6e6b3dc',
   ['dashboard.lua']='b5a2974b65e8c40068339b8c0650d45ea45f944eb9d055dbdc354a2c39d2b196',
-  ['panel.lua']='038095454c88a195b3cb77d3fe47b72e5b106926797f9f2ceb8af46e9900c280',
+  ['panel.lua']='33cc25645e7029623e6704e76af674670f805ba2d18b7c1b26510b102d071e43',
   ['steering_response.lua']='f7b19f3209d780dbe89433e4d91ee5fbd6775b96992cfa14cb7f3a39f7ef0614',
   ['action_trace.lua']='492ac5446cfd6d82e6c9da5e1cc2b110b4c07ee9ee17ff1ed60564045ef43b0a',
   ['interval.lua']='633090f09bf0062bb4b42b92e56236cdd8de7f06089d24e37cab206d94fd91e8',
@@ -143,13 +143,13 @@ local files={
   ['pedal_trace.lua']='ab51e0609dfc64feec3ee293149b5c7468bf94693127d2273d63ee65d3e7e19e',
   ['course.lua']='09b5eb34c61fbb8593b78142dd3f41bb7ad6e7cc68c6c3d9fb4bcb65c42d37d3',
   ['group_search.lua']='7c305182e12fdbaa5a08b8dd5491c4a4849f7cb62e7b8a63366ff7a203cf5e86',
-  ['benchmark.lua']='5333f267e6d77bd3134334c3c30d2c42eaa4231b311087ed69306eb77f3f0713',
+  ['benchmark.lua']='aceecaecf91bb6a9ab3c562cd1e0e474f0a5873d277dfe3e8e37cc91204d983f',
   ['axle_budget.lua']='07159de8b1f2ea38d0b2194170443cc5640ce96a9124fb97eb5a84f9aab3ba72',
   ['tyre_state.lua']='166f957a3a81a92d4522824064ad8adef513e635974208bcf3ac0c090d48eab3',
-  ['protocol.lua']='f604e680a288658d68b65bce82d0267566416ad89665d5062f5585d1078608a7',
+  ['protocol.lua']='f1dc14385df5db214e497d533acda34236a56f083ea81515b97e48079577cab6',
   ['telemetry.lua']='544511404e61bc322e0eb5a6417bfa9515b5c78f63256f25184e131b1f3f52c7',
   ['wear_lab.lua']='9d88a2ce2d96b89cf4022f7d03ca927251b742df2e331996459a0751a7a2550b',
-  ['test_queue.lua']='d4e571917b851fe81d617764f01c71d405205a307d1b4bd521ac9e4f8cedf2fb',
+  ['test_queue.lua']='93c93571f382792b751618ed49dfab8d7f489f2d1575e1f1e196ce3c2bc23302',
   ['practice_memory.lua']='a1dccc460be1afc935d0e31880a44e8a51155071670f6a5dc109f189f58e07f2',
 }
 local function matches(path,expected)

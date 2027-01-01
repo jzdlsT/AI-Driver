@@ -423,7 +423,7 @@ ac.tryToStart=function()
 end
 game.raceSessionType,game.tyreConsumptionRate=1,0
 car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
-local function complete()
+local function complete(offset)
   if report.spec.id=='A' then
     report.dash.model.n=20
     local c=report.practice.cells[0]
@@ -434,7 +434,7 @@ local function complete()
     assert(c.base==1.25 and c.value==1.25 and not c.pending and report.restored==1)
     report.recallSeconds,report.gainSeconds=95,70
   end
-  for i=1,report.budget do B.lap(report,i,110000+i,true,false,report.dash.model,true) end
+  for i=1,report.budget do B.lap(report,i,110000+i+(offset or 0),true,false,report.dash.model,true) end
   driver.finishing=true
   car.lapCount=car.lapCount+report.budget+1
   driver.parkingBrake=.55
@@ -473,9 +473,8 @@ for i,id in ipairs({'A','B1','B2'}) do
     game.isInMainMenu=i==1
     game.isWindowForeground=false
     advance()
-    assert(restarts==0)
+    assert(restarts==0 and last.serial==i+2 and driver.foreground==false)
     game.isWindowForeground=true
-    advance()
     assert(enters==1)
   end
 end
@@ -548,7 +547,9 @@ interact('tab_benchmark')
 interact('preset2')
 interact('bench_start')
 local baseline=car.lapCount
+game.isWindowForeground=false
 for i,id in ipairs({'A','B1','B2','C','C30','A0','R'}) do
+  if i>1 then assert(driver.foreground==false) end
   assert(report.spec.id==id and report.n==0 and driver.lap==baseline,id..' '..table.concat(logs,' '):sub(-200))
   assert(driver.attempts==0 and not driver.lastCross)
   local clock=require('./lap_clock')
@@ -572,7 +573,8 @@ for i,id in ipairs({'A','B1','B2','C','C30','A0','R'}) do
   advance()
 end
 assert(last.serial==19 and last.state=='完成' and car.lapCount==baseline and restarts==0)
-print('PASS all seven tasks, 150 synthetic attempts plus 7 outlaps, cumulative lap count and no restart')
+game.isWindowForeground=true
+print('PASS all seven tasks in background, 150 synthetic attempts plus 7 outlaps, cumulative lap count and no restart')
 
 -- One press, real queue and release callbacks, synthetic times. Replay both
 -- observed handoffs, including the last one from B1 to R.
@@ -709,3 +711,33 @@ for _,cfg in ipairs({{'resume_short',{'B1','R'}},{'resume_all',{'B1','B2','C','C
   assert(report.vsB==0 and report.retention=='达标')
 end
 print('PASS saved A reused for both 20 and 110 lap follow-ups')
+
+-- Same order as the #14 field run. Existing B1 is stale for this queue.
+interact('tab_benchmark')
+interact('preset3')
+interact('task7')
+interact('task2')
+local serialBefore=last.serial
+game.isWindowForeground=false
+interact('bench_start')
+assert(last.serial==serialBefore)
+game.isWindowForeground=true
+interact('bench_start')
+assert(report.spec.id=='R' and last.serial==serialBefore+1)
+game.isWindowForeground=false
+complete(-14538)
+assert(report.vsB==nil)
+local x0=car.position.x
+for _,s in ipairs({{0,.1271,0},{.04,.7346,.002},{.426,.0414,.0084}}) do
+  timer=timer+s[1]
+  car.speedMs,car.position.x=s[2],x0+s[3]
+  script.update(s[1])
+end
+car.speedMs,car.position.x=.0001,x0+.0126
+advance()
+assert(last.serial==serialBefore+2 and report.spec.id=='B1' and driver.foreground==false,table.concat(logs,' '):sub(-450))
+complete()
+advance()
+assert(report.vsB==-14538 and last.rows:find('R − B1 前五|-14.538 s',1,true))
+assert(restarts==0 and last.state=='完成' and last.serial==serialBefore+2)
+print('PASS R then B1 background continuation, pit rebound, fresh comparison and no initial background start')

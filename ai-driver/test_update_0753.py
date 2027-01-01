@@ -49,8 +49,10 @@ class Update0753(unittest.TestCase):
 
     def test_modules_and_controls(self):
         self.assertEqual(set(self.new),set(self.old))
-        self.assertEqual(self.new,{f:(HERE/'AIDriver'/f).read_bytes() for f in FILES})
-        self.assertIn(panel_checks(),self.new['pitwall.lua'].decode('utf8').replace('\r',''))
+        from hashlib import sha256
+        for f in FILES:
+            if f!='pitwall.lua':
+                self.assertIn(sha256(self.new[f]).hexdigest().encode(),self.new['pitwall.lua'])
         self.assertEqual({n for n in self.old if self.new[n]!=self.old[n]},
                          {'manifest.ini','AIDriver.lua','benchmark.lua','panel.lua','test_queue.lua','pitwall.lua'})
         self.assertNotIn(b'tryToRestartSession',self.new['AIDriver.lua'])

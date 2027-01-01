@@ -170,3 +170,31 @@ for k=1,7 do assert(step(q,.1)=='wait') end
 assert(step(q,.1)=='launch')
 assert(not step(parked(),90,{paused=true,gas=.12}))
 print('PASS pit pause freezes menu and timeout, resumes after fresh neutral interval')
+
+local function background()
+  local r=afterPark()
+  r.armed,r.signature=true,'same'
+  return r
+end
+local function tick(r,dt,changes)
+  local s=changes or {}
+  s.x,s.z,s.speed,s.focus=s.x or 2,3,0,false
+  return step(r,dt,s)
+end
+assert(tick(afterPark(),.1)=='focus')
+for _,hz in ipairs({5,10,20,30,60,72,120,144}) do
+  q=background()
+  assert(tick(q,90,{paused=true,menu=true})=='wait' and not q.started)
+  for k=1,hz*3 do
+    local action=tick(q,1/hz)
+    if action=='launch' then assert(q.still>=.75 and q.elapsed>=2) break end
+    assert(action=='wait')
+  end
+  assert(q.phase=='run')
+end
+for _,bad in ipairs({{eligible=false},{gas=.08},{brake=.1},{pit=false},{track='x'},{car='x'},{x=2.13}}) do
+  q=background()
+  assert(tick(q,.1)=='wait')
+  assert(not tick(q,.1,bad))
+end
+print('PASS armed background queue 5-144 Hz, pause, intervention and identity guards')

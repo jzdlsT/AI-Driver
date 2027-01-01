@@ -448,10 +448,19 @@ local function gripCross(d,clean,attempt)
   end
 end
 
-local function start(fromPit,resuming)
+local function continuation(q,index)
+  return q and q==queue and Q.continuing(q) and q.phase=='run' and q.items[q.pos]==index
+    and visible and sim.raceSessionType==ac.SessionType.Practice and not sim.isPaused
+    and car.isInPit and car.speedMs>=0 and car.speedMs<.05
+end
+
+local function start(fromPit,resuming,q)
   local reason=available(fromPit)
   if reason then status=reason return end
-  if not sim.isWindowForeground then status='Start from cockpit' return end
+  if not sim.isWindowForeground and not (q and continuation(q,q.items[q.pos])
+      and bench and bench.spec==Protocol.modes[q.items[q.pos]]) then
+    status='Start from cockpit' return
+  end
   if car.gas>.1 or car.brake>.1 then
     status=car.brake>.1 and ('刹车 %.0f%%'):format(car.brake*100) or '请松油门'
     if hand.mode=='seamless' then log('seamless '..status) end
@@ -621,10 +630,10 @@ local function start(fromPit,resuming)
   state.failTime=0
   state.hasGas=false
   state.shiftAt=.45
-  state.foreground=true
+  state.foreground=sim.isWindowForeground
   input=ac.overrideCarControls(0)
   assert(input,'No control interface')
-  status='驾驶中  /  Active'
+  status=state.foreground and '驾驶中  /  Active' or '后台驾驶  /  Background'
   log(('Start %s %s length=%.2f lap=%d'):format(ac.getCarID(0),ac.getTrackFullID('-'),track.length,state.lap))
   if bench then
     Bench.prepare(bench,benchDB,ac.storage,profile,condition,pit~=nil,function(s)
@@ -672,17 +681,18 @@ local function drivingView()
     and (sim.focusedCar==nil or sim.focusedCar==0)
 end
 
-local function testBlock()
-  if not sim.isWindowForeground then return '先点游戏窗口' end
+local function testBlock(continuing)
+  if not sim.isWindowForeground and not continuing then return '先点游戏窗口' end
   if not drivingView() then return '请切驾驶视角' end
 end
 
-local function runBenchmark(index,lock)
+local function runBenchmark(index,lock,q)
   if state or input or pending or bench or hand.waiting then return end
   local reason=available(true)
   if reason then status=reason return end
   if not benchDB then status='测试存档不可用' return end
-  local block=testBlock()
+  if q and not continuation(q,index) then status='续测条件已变化' return end
+  local block=testBlock(q)
   if block then status=block return end
   if policy~='self' or not labKey() then status='车辆或赛道信息不足' return end
   local wear,why=W.begin(sim,car,physics,lock)
@@ -699,7 +709,7 @@ local function runBenchmark(index,lock)
   pastIndex=1
   bench.mode,bench.after,bench.freeze,bench.goal=hand.mode,hand.finishLap,freeze,goal
   hand.mode,freeze,goal='training',spec.fixed or false,spec.laps
-  local ok,err=pcall(start,true)
+  local ok,err=pcall(start,true,false,q)
   if not ok then release(tostring(err))
   elseif not input then restoreMode(status) end
 end
@@ -711,7 +721,7 @@ local function beginSelection()
     queue=Q.new(selection,lockWear,ac.getCarID(0),ac.getTrackFullID('-'))
   end
   runBenchmark(selection[1],lockWear)
-  if not input then cancelQueue(status) end
+  if not input then cancelQueue(status) elseif queue then queue.armed=true end
 end
 local function advance(dt)
   local q=queue
@@ -736,9 +746,9 @@ local function advance(dt)
     cancelQueue(why)
   end
   if action~=q.lastAction or not action then
-    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f age=%.3f distance=%.4f still=%.3f peak_v=%.4f peak_distance=%.4f'):format(
+    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f age=%.3f distance=%.4f still=%.3f peak_v=%.4f peak_distance=%.4f foreground=%s'):format(
       q.pos,q.phase,action or why,car.lapCount,tostring(car.isInPit),tostring(sim.isInMainMenu),car.speedMs,car.gas,car.brake,
-      q.age,math.sqrt((car.position.x-q.x)^2+(car.position.z-q.z)^2),q.still,q.peakSpeed,q.peakDistance))
+      q.age,math.sqrt((car.position.x-q.x)^2+(car.position.z-q.z)^2),q.still,q.peakSpeed,q.peakDistance,tostring(sim.isWindowForeground)))
     q.lastAction=action
   end
   if not action then interrupt(why)
@@ -749,7 +759,7 @@ local function advance(dt)
     if not ac.tryToStart or not ac.tryToStart(false) then interrupt('进入驾驶失败') end
   elseif action=='launch' then
     lockWear=q.lock
-    runBenchmark(q.items[q.pos],q.lock)
+    runBenchmark(q.items[q.pos],q.lock,q)
     if not input then interrupt(status) end
   else status=not drivingView() and '请切驾驶视角' or '已回房 · 等待续测' end
 end
@@ -1733,7 +1743,7 @@ local function engineering(dt)
   local remaining=state and hand.mode=='training' and state.goal>0 and state.goal-state.attempts or nil
   local v=E.live(station,sim,car,sectors or station.previous,remaining)
   v.previous=not state and v.times.best~=nil
-  local reason=available(true) or testBlock()
+  local reason=available(true) or testBlock(state or Q.continuing(queue))
   if not reason and not state then
     local first=selection[1] and Protocol.select(selection[1])
     if not visible then reason='请打开驾驶主窗'
@@ -1925,4 +1935,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.5.3')
+log('Ready 0.7.5.4')

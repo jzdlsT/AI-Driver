@@ -73,13 +73,23 @@ end
 local function measure(b)
   local r=five(b,1)
   local id,ms=(b.bank.first or ''):match('^(%d+);(%d+)$')
-  if id==b.seed and tonumber(ms)>0 and r>0 then b.vsB=(r-tonumber(ms))/5 end
+  if not b.comparison and id==b.seed and tonumber(ms)>0 and r>0 then b.vsB=(r-tonumber(ms))/5 end
   if not b.recallSeconds or b.recallSeconds<=0 then b.retention='未启用' b.vsB=nil return end
   if not b.gainSeconds and not b.pedalSeconds then b.retention='未观察到修正' return end
   if b.tail>0 and r>0 then
     b.vsA=(r-b.tail)/5
     b.retention=b.vsA<=2000 and '达标' or '未达标'
   else b.retention='可比圈不足' end
+end
+-- A paired queue compares its own two first-five sums, in either order.
+-- Never borrow B1 from an earlier queue when this one runs R first.
+local function compareFirst(b)
+  local t,id=b.comparison,b.spec.id
+  if not t or (id~='R' and id~='B1') or (t.seed and t.seed~=b.seed) then return end
+  local ms=five(b,1)
+  if ms<=0 or (id=='R' and (b.recallSeconds or 0)<=0) then return end
+  t.seed,t[id]=b.seed,ms
+  if t.R and t.B1 then b.vsB=(t.R-t.B1)/5 end
 end
 local function pair(b)
   local key=b.spec.reference and 'ref' or 'plan'
@@ -119,6 +129,7 @@ function P.finish(b)
       if b.spec.id=='B1' then b.bank.first=b.seed..';'..five(b,1) end
       pair(b)
     end
+    compareFirst(b)
   elseif b.spec.id=='A' then
     if not b.dash or b.dash.model.n==0 or (b.cleanN or 0)<5 then b.outcome='样本不足' return end
     local s,w=R.encode(b.dash.model),F.encode(b.dash.ffb)
