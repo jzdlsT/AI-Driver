@@ -111,6 +111,10 @@ local queueModel=require('./test_queue')
 v.modes=require('./protocol').modes
 v.plan=queueModel.summary({1,2,3,4,5,6})
 grid()
+local short=frame(276,238,8,'benchmark','resume_short').preset
+local rest=frame(276,238,8,'benchmark','resume_all').preset
+assert(queueModel.summary(short).order=='B1 → R' and queueModel.summary(short).total==20)
+assert(queueModel.summary(rest).order=='B1 → B2 → C → C30 → A0 → R' and queueModel.summary(rest).total==110)
 assert(frame(276,238,8,'benchmark','task6').task==6)
 assert(hits['##ad_task6'].bottom-hits['##ad_task6'].top>=44)
 v.plan=nil
@@ -554,6 +558,17 @@ for i,id in ipairs({'A','B1','B2','C','C30','A0','R'}) do
   assert(select(3,clock.finish(stub,baseline+2,1000)))
   baseline=baseline+report.budget+1
   complete()
+  if i<7 then
+    local orig=car.position.x
+    car.speedMs=.0977
+    script.update(.012)
+    timer=timer+.039
+    car.speedMs,car.position.x=.5150,orig+.0001
+    script.update(.039)
+    interact()
+    assert(labels['等待车身停稳'] and last.serial==12+i)
+    car.speedMs,car.position.x=0,orig
+  end
   advance()
 end
 assert(last.serial==19 and last.state=='完成' and car.lapCount==baseline and restarts==0)
@@ -676,3 +691,21 @@ for _,stop in ipairs({'jump','reset','hidden','replay','online','menu'}) do
   assert(last.state=='中断',stop)
 end
 print('PASS pause on lap 9, clock reset, genuine gap, pit wait, manual, hidden, car/session reset and eligibility')
+
+-- No new A run and no automatic takeover after interruption. Both user
+-- shortcuts must bind to the same last completed seed, even across C/A0.
+for _,cfg in ipairs({{'resume_short',{'B1','R'}},{'resume_all',{'B1','B2','C','C30','A0','R'}}}) do
+  local serial=last.serial
+  interact('tab_benchmark')
+  interact(cfg[1])
+  assert(last.serial==serial)
+  interact('bench_start')
+  for j,id in ipairs(cfg[2]) do
+    assert(last.serial==serial+j and report.spec.id==id,table.concat(logs,' '):sub(-380))
+    if report.spec.paired then assert(report.seed=='23') end
+    complete()
+    advance()
+  end
+  assert(report.vsB==0 and report.retention=='达标')
+end
+print('PASS saved A reused for both 20 and 110 lap follow-ups')

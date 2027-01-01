@@ -736,9 +736,9 @@ local function advance(dt)
     cancelQueue(why)
   end
   if action~=q.lastAction or not action then
-    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f age=%.3f distance=%.4f still=%.3f'):format(
+    ac.log(('AD transition item=%d phase=%s action=%s lap=%d pit=%s menu=%s v=%.4f gas=%.4f brake=%.4f age=%.3f distance=%.4f still=%.3f peak_v=%.4f peak_distance=%.4f'):format(
       q.pos,q.phase,action or why,car.lapCount,tostring(car.isInPit),tostring(sim.isInMainMenu),car.speedMs,car.gas,car.brake,
-      q.age,math.sqrt((car.position.x-q.x)^2+(car.position.z-q.z)^2),q.still))
+      q.age,math.sqrt((car.position.x-q.x)^2+(car.position.z-q.z)^2),q.still,q.peakSpeed,q.peakDistance))
     q.lastAction=action
   end
   if not action then interrupt(why)
@@ -1925,4 +1925,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.5.2')
+log('Ready 0.7.5.3')

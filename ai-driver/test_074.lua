@@ -118,7 +118,33 @@ for _,hz in ipairs({20,30,60,72,120,144}) do
     assert(q.phase=='run')
   end
 end
-assert(not sample(afterPark(),.016,.5))
+-- 0.7.5.2: A #14 -> B1. Planar displacement was 0.1 mm at 39 ms.
+q=afterPark()
+assert(sample(q,0,.0977)=='settle')
+assert(sample(q,.039,.515,.0001)=='settle')
+assert(q.phase=='parked' and q.still==0 and q.elapsed==0)
+assert(not sample(q,.01,.515,.121))
+assert(not sample(afterPark(),.01,0/0))
+assert(not sample(afterPark(),.01,math.huge))
+for _,hz in ipairs({20,30,60,72,120,144}) do
+  for _,peak in ipairs({.50,.515,1.8,4}) do
+    q=afterPark()
+    for k=1,hz do assert(sample(q,1/hz,peak*k/hz+.05,.0001)=='settle') end
+    for k=1,hz*3 do
+      local action=sample(q,1/hz,.01,.0001)
+      if action=='launch' then assert(k>=2*hz-1 and q.still>=.75) break end
+      assert(action=='wait')
+    end
+    assert(q.phase=='run')
+  end
+end
+q=afterPark()
+for k=1,39 do assert(sample(q,.1,.049,k*.002)=='wait' or q.still==0) end
+assert(not sample(q,.2,.049,.105))
+q=afterPark()
+for k=1,8 do assert(sample(q,.1,0)=='wait') end
+assert(not sample(q,.01,.15))
+print('PASS #14 pit rebound, speed veto, creep and late movement')
 assert(not sample(afterPark(),.016,.157,.13))
 assert(not sample(afterPark(),.016,.157,0,0,.12))
 assert(not sample(afterPark(),.016,.157,0,.7))
@@ -128,10 +154,11 @@ assert(sample(q,.016,.157)=='settle')
 assert(not sample(q,.016,.157,0,.1))
 q=afterPark()
 for k=1,5 do assert(sample(q,.1,.08)=='settle') end
-assert(not sample(q,.12,.08))
+assert(sample(q,.12,.08)=='settle')
+assert(not sample(q,3.4,.08))
 q=afterPark()
 assert(sample(q,.7,0)=='wait')
-assert(not sample(q,.01,.157))
+assert(sample(q,.01,.157)=='settle')
 print('PASS 24 bounded pit settling cases, gas, brake, displacement, continued or late movement')
 
 q=parked()

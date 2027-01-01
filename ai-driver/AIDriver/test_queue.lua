@@ -50,6 +50,8 @@ function Q.park(q,b,archived,lastBrake,position)
   q.pos,q.phase,q.elapsed,q.still=q.pos+1,'parked',0,0
   -- Copy coordinates: the simulator mutates its position object in place.
   q.x,q.z,q.age=position and position.x,position and position.z,0
+  q.sx,q.sz,q.stable=nil,nil,false
+  q.peakSpeed,q.peakDistance=0,0
   q.releaseBrake,q.started,q.stamp,q.lastAction=lastBrake or 0,nil,nil,nil
 end
 -- No simulator reset. One optional menu entry, then a live, stationary,
@@ -59,7 +61,8 @@ function Q.step(q,dt,s)
   if not s.eligible or q.car~=s.car or q.track~=s.track then return nil,'场次不符' end
   if not s.pit then return nil,'车辆已离开 P 房' end
   if not (s.gas<=.04) then return nil,'油门介入' end
-  if not (dt>=0) then return nil,'时钟异常' end
+  if not (dt>=0 and dt<math.huge) then return nil,'时钟异常' end
+  if not (s.brake>=0 and s.brake<math.huge and s.gas>=0) then return nil,'踏板信号异常' end
   -- The first sample after releasing override may still carry our last
   -- brake command. Only its decaying tail may settle. A fresh press cancels.
   local held=s.brake>.04
@@ -72,9 +75,12 @@ function Q.step(q,dt,s)
   if s.paused then dt=0 end
   q.age=q.age+dt
   if q.x then
-    if not s.x or not s.z or not ((s.x-q.x)^2+(s.z-q.z)^2<=.12^2) then
-      return nil,'车位已变化'
-    end
+    if not q.z or not s.x or not s.z then return nil,'车位已变化' end
+    local travel=math.sqrt((s.x-q.x)^2+(s.z-q.z)^2)
+    if not (travel<=.12) then return nil,'车位已变化' end
+    q.peakDistance=math.max(q.peakDistance,travel)
+    if not (s.speed and s.speed>=0 and s.speed<math.huge) then return nil,'车速信号异常' end
+    q.peakSpeed=math.max(q.peakSpeed,s.speed)
   end
   if s.paused then
     -- Re-arm both the real-time sample and the stationary interval.
@@ -82,10 +88,17 @@ function Q.step(q,dt,s)
     q.stamp,q.still=nil,0
     return 'wait'
   end
-  if not s.stopped then
-    if not q.x or not s.speed or not (s.speed>=0 and s.speed<.5)
-        or q.age>.6 then return nil,'车辆移动' end
-    q.still=0
+  -- A teleport can report substantial speed while the pit position is
+  -- unchanged. Speed vetoes launch immediately. It is not proof of travel.
+  -- Require a fixed planar anchor as well as speed for the quiet interval.
+  local moving=not s.stopped or (q.x and s.speed>=.05)
+  if not moving and q.x then
+    if not q.sx then q.sx,q.sz=s.x,s.z end
+    moving=(s.x-q.sx)^2+(s.z-q.sz)^2>.01^2
+  end
+  if moving then
+    if not q.x or q.stable or q.age>4 then return nil,'车辆移动' end
+    q.sx,q.sz,q.still=nil,nil,0
     return 'settle'
   end
   if not s.focus then q.still=0 return 'focus' end
@@ -103,6 +116,7 @@ function Q.step(q,dt,s)
   end
   if not s.ready or dt>.25 then q.still=0 return 'wait' end
   q.still=q.still+math.min(dt,.1)
+  if q.still>=.75 then q.stable=true end
   if q.elapsed>=2 and q.still>=.75 then
     q.phase='run'
     return 'launch'

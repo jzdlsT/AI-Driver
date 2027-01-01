@@ -425,6 +425,9 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
+    if button('resume_short',x,y,bw,r,'补测 B1 + R',f,card,blue) then out.preset={2,7} end
+    if button('resume_all',x+bw+6,y,bw,r,'全测跳过 A',f,card,blue) then out.preset={2,3,4,5,6,7} end
+    y=y+r+5
     if button('preset1',x,y,bw,r,'走线全测',f,track,light) then out.preset={1,2,3} end
     if button('lines',x+bw+6,y,bw,r,'只测走线',f,track,light) then out.preset={2,3} end
     y=y+r+5
