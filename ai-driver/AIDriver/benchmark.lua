@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.5.1',budget=30}
+local B={version='0.7.5.2',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -11,6 +11,7 @@ local function report(b)
   local rows={}
   local function add(k,v) rows[#rows+1]=k..'|'..tostring(v) end
   add('版本',B.version)
+  if b.endReason then add('结束原因',b.endReason) end
   if b.spec then
     add('测试方案',b.spec.name)
     add('胎损',b.wear.failed and '锁定失效' or b.wear.label)
@@ -265,6 +266,10 @@ function B.lap(b,number,ms,timed,rescue,model,eligible)
 end
 function B.close(b,why)
   if not b or not b.log or b.result~='进行中' then return end
+  b.endReason=({budget='达到目标圈数',['Parked in pits']='已停稳回房',['Emergency manual']='紧急手动',
+    ['Session reset']='场次重置',['Enter cockpit']='驾驶状态中断',['Car reset']='车辆重置',
+    ['手动  /  Hidden']='主窗口关闭',['Closed']='插件关闭'})[why]
+    or tostring(why or '未记录'):gsub('[|\r\n]',' ')
   b.result=b.n==b.budget and '完成' or '中断'
   if b.spec and not pcall(Protocol.finish,b) then b.outcome='对照存档错误' b.disabled=true end
   B.save(b)

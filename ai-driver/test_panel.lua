@@ -81,6 +81,22 @@ local function frame(x,y,z,page,action,file)
   assert(button.bottom<=height and button.top>=0)
   return ans
 end
+local sampleWall={status='单车练习',car='GT',layout='Track',track=true,patch='0.2.11',version='0.7.5.2',
+    times={rows={{pb=36300,last=36992,loss=692},{pb=31989,last=31989,loss=0}},best=68981,ideal=68289},
+    corners={{temp=80,psi=26},{temp=82,psi=26},{temp=87,psi=26},{temp=89,psi=27}},
+    fuel={litres=32,per=2.4,laps=13.3,margin=-3},parked=true,scan={n=35,good=34,checked=52,total=52,unknown=0,changed={},
+    bad={{key='test/route',main='格式',pit='通过'}}}}
+for _,size in ipairs({{256,222},{332,506},{510,730},{760,328}}) do
+  for _,zoom in ipairs({-6,0,8}) do
+    for tab=1,4 do
+      openFrame(size[1],size[2],tab==4 and 'scan' or nil)
+      local request=panel.engineer(sampleWall,{tab=tab},zoom)
+      assert((not not request)==(tab==4))
+      assert(not hits['##ad_start'] and not hits['##ad_manual'])
+      closeFrame()
+    end
+  end
+end
 local function grid()
   for _,sz in ipairs({{276,238},{300,370},{344,490},{366,518},{520,700},{603,340},{604,238},{604,340},{720,390},{970,520}}) do
     for _,z in ipairs({-6,0,8}) do
@@ -102,6 +118,8 @@ frame(362,516,0,'benchmark',nil,'prepare')
 assert(not labels['2:02.748'] and labels['测试准备'])
 frame(362,516,0,'history',nil,'history')
 assert(labels['2:02.748'] and not labels['开始测试 · 30 圈'])
+assert(labels['展开详细指标  ＋'] and labels['未记录'])
+assert(frame(362,516,0,'history','metrics').menu=='metrics')
 frame(362,516,0,'main',nil,'ready')
 assert(frame(362,516,0,'main','mode_key').mode=='key')
 assert(frame(362,516,0,'slot','slot_9').slot==9)
@@ -169,6 +187,18 @@ local function interact(id,value)
   closeFrame()
   assert(not table.concat(logs,' '):find('display fallback'),table.concat(logs,' '))
 end
+local popped
+ac.setWindowOpen=function(id,active) popped=active and id end
+interact('tab_engineer')
+assert(popped=='engineer')
+local function engineering(tab)
+  openFrame(324,418,'engineering'..tab)
+  script.windowEngineer(.016)
+  closeFrame()
+  assert(not table.concat(logs,' '):find('AIDriver engineering:'),table.concat(logs,' '):sub(-260))
+end
+for i=1,4 do engineering(i) end
+engineering(1)
 interact(nil,'12')
 assert(labels['冻结学习'] and saved['driver040p1:preferences:'].goal==12)
 interact('larger')
@@ -177,6 +207,8 @@ interact('start')
 interact()
 assert(labels['紧急手动'] and labels['跑完本圈收车'],table.concat(logs,' '))
 assert(table.concat(logs,' '):find('policy=self trainingGoal=12',1,true))
+engineering(2)
+engineering(3)
 interact('finish')
 interact()
 assert(labels['本圈过线后收车'] and labels['紧急手动'])

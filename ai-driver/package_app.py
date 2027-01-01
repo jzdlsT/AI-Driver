@@ -32,7 +32,8 @@ FILES_069=FILES_068+('benchmark.lua',)
 FILES_0711=FILES_069+('axle_budget.lua','tyre_state.lua')
 FILES_073=FILES_0711+('protocol.lua','telemetry.lua','wear_lab.lua')
 FILES_074=FILES_073+('test_queue.lua',)
-FILES=FILES_074+('practice_memory.lua',)
+FILES_0751=FILES_074+('practice_memory.lua',)
+FILES=FILES_0751+('pitwall.lua',)
 AC=Path(r'D:\SteamLibrary\steamapps\common\assettocorsa')
 REL=Path('apps/lua/AIDriver')
 OUT=HERE.parent/'build/ai'
@@ -66,7 +67,14 @@ def game_path():
     return next(iter(locations), AC)
 
 
+def panel_checks():
+    # Packaged Lua checks these source files only on request, never during driving.
+    return '\n'.join("  ['%s']='%s'," % (f,sha256((HERE/'AIDriver'/f).read_bytes()).hexdigest())
+                     for f in FILES_0751)
+
 def package():
+    if panel_checks() not in (HERE/'AIDriver/pitwall.lua').read_text('utf8'):
+        raise ValueError('Refresh the embedded file list before packaging')
     OUT.mkdir(exist_ok=True,parents=True)
     manifest=(HERE/'AIDriver/manifest.ini').read_text(encoding='utf-8')
     version=next(s.split('=',1)[1].strip() for s in manifest.splitlines() if s.startswith('VERSION ='))

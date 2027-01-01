@@ -215,4 +215,24 @@ function P.step(d,c,dt,cfg)
   p.clear=0
   return false
 end
+-- Read-only engineering check for other layouts. Same v7 reader as the pit route.
+-- The active vehicle still uses CSP's live spline.
+function P.checkMain(data)
+  if not data or #data<20 or uint(data,1)~=7 then return '格式' end
+  local n=uint(data,5)
+  if n<50 or 20+92*n>#data or uint(data,17+20*n)~=n then return '缺段' end
+  local length,ox,oz,px,pz=0
+  for i=0,n-1 do
+    local j=17+20*i
+    local x,z=float(data,j),float(data,j+8)
+    local k=41+20*n+72*i
+    local a,b=float(data,k),float(data,k+4)
+    if a<=0 or b<=0 or a>=100 or b>=100 then return '宽度' end
+    if px then length=length+sqrt((x-px)^2+(z-pz)^2) else ox,oz=x,z end
+    px,pz=x,z
+  end
+  length=length+sqrt((ox-px)^2+(oz-pz)^2)
+  if length<=400 or length>=30000 then return '长度' end
+  return '通过'
+end
 return P

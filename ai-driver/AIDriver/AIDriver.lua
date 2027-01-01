@@ -3,6 +3,7 @@ local D=require('./driver')
 local LapClock=require('./lap_clock')
 local Sectors=require('./sectors')
 local sectors
+local station={tab=1}
 local Pedals=require('./pedal_trace')
 local history=Pedals.new()
 local PedalSearch=require('./pedal_search')
@@ -287,6 +288,7 @@ local function restoreMode(reason)
   if not ok then ac.log('ADBench close failed') end
   if b.log then
     past,pastIndex=Bench.history(benchDB),1
+    station.previous=sectors
     best,last,valid,sectors,history=0,0,0,nil,Pedals.new()
   end
 end
@@ -352,6 +354,7 @@ ac.onSessionStart(function()
   recorder,lockWear=nil,false
   best,last,valid,pace,track=0,0,0,.92,nil
   sectors=nil
+  station={tab=1}
   journal=nil
   memory,store,profile=nil,nil,nil
 end)
@@ -557,6 +560,7 @@ local function start(fromPit,resuming)
     ..(queue and ('\nqueue='..Q.summary(queue.items).order..'\nposition='..queue.pos) or '')
     ..'\nprofile='..(profile or '-')..'\nconditions='..(bench and bench.condition or condition)
     ..'\nwear='..tostring(sim.tyreConsumptionRate)..'\nfreeze='..tostring(fixed),track)
+  station.previous=nil
   sectors=Sectors.new(layout)
   history=Pedals.new()
   if track.dash then
@@ -1720,6 +1724,54 @@ local messages={
   ['Stop in foreground']='请先在前台停车',['Car reset']='车辆已重置',
   ['回正方向盘并松踏板，或选按键模式']='回正方向并松踏板'
 }
+local function engineering(dt)
+  if not station.api then station.api=require('./pitwall') end
+  local E=station.api
+  local parked=not state and not pending and not queue and not hand.waiting and car.speedMs<.05
+    and not sim.isOnlineRace and sim.carsCount==1 and not sim.isReplayActive
+  E.tick(station,parked,dt,station.tab)
+  local remaining=state and hand.mode=='training' and state.goal>0 and state.goal-state.attempts or nil
+  local v=E.live(station,sim,car,sectors or station.previous,remaining)
+  v.previous=not state and v.times.best~=nil
+  local reason=available(true) or testBlock()
+  if not reason and not state then
+    local first=selection[1] and Protocol.select(selection[1])
+    if not visible then reason='请打开驾驶主窗'
+    elseif pending or queue or hand.waiting then reason='等待交接'
+    elseif not first then reason='尚未选择任务'
+    elseif not benchDB then reason='测试存档不可用'
+    elseif policy~='self' or not labKey() then reason='车辆或赛道信息不足'
+    elseif #selection>1 and sim.raceSessionType~=ac.SessionType.Practice then reason='队列需单车练习'
+    elseif (#selection>1 or ((first.paired or first.id=='A') and car.lapCount>0))
+        and not (parked and car.isInPit and sim.raceSessionType==ac.SessionType.Practice) then reason='请先停稳回房'
+    elseif car.gas>.1 or car.brake>.1 then reason='请松开踏板'
+    elseif car.isInPit or car.isInPitlane then
+      if car.gear<0 or car.speedMs>.5 then reason='请停车并挂空挡'
+      elseif v.pit~='车位匹配' then reason='请复核出房路线' end
+    end
+  end
+  if not reason and not state and not v.interfaces then reason='请核对 CSP 接口' end
+  v.status=sim.isPaused and '游戏暂停' or state and 'AI 驾驶中'
+    or reason and (messages[reason] or reason) or '基础检查通过'
+  v.attention=not state and reason~=nil or sim.isPaused
+  v.version,v.car,v.layout=Bench.version,ac.getCarID(0),ac.getTrackFullID('-')
+  v.wear=bench and bench.wear.label or W.describe(sim,car,physics)
+  v.archive=T.label(recorder)
+  v.assists=('%s · TC %s · ABS %s'):format(car.autoShift and 'AT' or 'MT',
+    tostring(car.tractionControlMode or '—'),tostring(car.absMode or '—'))
+  if bench then v.progress=('%d / %d'):format(bench.n,bench.budget) end
+  if view.engineer(v,station,prefs.zoom) then E.run(station) end
+end
+function script.windowEngineer(dt)
+  if not panel or not ui.dwriteDrawTextClipped then ui.text('工程台需要新版 CSP') return end
+  local ok,why=pcall(engineering,dt)
+  if not ok and not station.warn then
+    station.warn=true
+    ac.log('AIDriver engineering: '..tostring(why))
+  end
+  if not ok then ui.text('工程台暂不可用，请检查 CSP') end
+end
+
 local function responsive()
   visible=true
   local d=state
@@ -1800,6 +1852,9 @@ local function responsive()
     ref=clock(ref and ref.ms or 0),pace=('%.3f'):format(pace or .92)}
   if loaded then vm.observe=observe end
   local out=view.draw(vm,prefs)
+  if out.engineer then
+    if not pcall(ac.setWindowOpen,'engineer',true) then status='请从侧栏打开工程台' end
+  end
   editing=out.editing or false
   if out.recentIndex and past[out.recentIndex] then pastIndex=out.recentIndex end
   if out.zoom then
@@ -1870,4 +1925,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.5.1')
+log('Ready 0.7.5.2')

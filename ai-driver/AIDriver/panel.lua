@@ -219,6 +219,158 @@ local function splits(a,x,y,w,f)
   return y
 end
 
+-- The pop-out has no driving controls. Drawing it must never make the main
+-- window visible or change the manual takeover/close behaviour.
+local function stamp(ms)
+  if not ms then return '—' end
+  return ('%d:%02d.%03d'):format(floor(ms/60000),floor(ms/1000)%60,floor(ms%1000))
+end
+local function wallBody(v,tab,x,y,w,f)
+  local r=floor(2.22*f)
+  local gap=floor(.52*f)
+  local request=false
+  local function row(k,value,c)
+    label(x+2,y,w-4,r,k,value or '—',f-1,c)
+    y=y+r
+  end
+  local function note(s,c)
+    text(x,y,w,r*.87,s,f-2,c or dim)
+    y=y+r*.87
+  end
+  local function pair(a,b,c,d,hue)
+    local cw=(w-gap)/2
+    for i=0,1 do
+      local l=x+i*(cw+gap)
+      box(l,y,cw,r*1.96,card,8)
+      text(l+10,y+3,cw-20,r*.79,i==0 and a or c,f-2,dim)
+      text(l+10,y+r*.77,cw-20,r,i==0 and b or d,f+5,i==0 and light or hue or mint,-1,bold)
+    end
+    y=y+r*1.96+gap
+  end
+  local function strip(name,value,c)
+    box(x,y,w,r*1.72,card,8)
+    box(x,y+8,3,r*1.72-16,c or mint,2)
+    text(x+14,y+4,w-24,r*.67,name,f-3,dim)
+    text(x+14,y+r*.6,w-24,r,value,f+2,c or light,-1,bold)
+    y=y+r*1.72+gap
+  end
+  if tab==1 then
+    strip(v.car..'   /   '..v.layout,v.status,v.attention and alert or mint)
+    row('主赛道',v.track and '游戏路线可用' or '缺少路线',v.track and light or alert)
+    row('维修区',v.pit,v.pit=='未对准出口' and alert or light)
+    row('无感接管',v.axes or '停车检查')
+    thin(x,y,w) y=y+gap
+    row('当前胎损',v.wear)
+    row('辅助状态',v.assists)
+    row('模板差异',v.template,v.template and v.template~='一致' and alert or dim)
+    if v.diffs then
+      for _,delta in ipairs(v.diffs) do row(delta.key..' · 当前 / 模板',delta.value,alert) end
+    end
+    row('遥测归档',v.archive,v.archive=='归档失败' and red or light)
+    note('仅提示设置差异，不修改游戏配置')
+  elseif tab==2 then
+    local t=v.times
+    pair(v.previous and '上组最快' or '本组最快',stamp(t.best),'理论圈速',stamp(t.ideal),colors.purple)
+    if t.best and t.ideal and t.best>=t.ideal then
+      row('分段拼接差',('%.3f 秒'):format((t.best-t.ideal)/1000),blue)
+    end
+    note(t.custom and '赛事图参考段  /  同组有效圈' or '游戏赛段  /  同组有效圈')
+    thin(x,y,w) y=y+gap
+    local function sector(i,a,b,c,color)
+      text(x,y,w*.15,r,i,f-2,dim)
+      text(x+w*.15,y,w*.32,r,a,f-1,light,1,number)
+      text(x+w*.48,y,w*.30,r,b,f-1,colors.purple,1,number)
+      text(x+w*.79,y,w*.21,r,c,f-2,color or dim,1,number)
+      y=y+r
+    end
+    sector('段','上圈','最佳','差值')
+    for i,s in ipairs(t.rows) do
+      sector('S'..i,stamp(s.last),stamp(s.pb),diff(s.loss),s.loss and (s.loss==0 and colors.purple or alert))
+    end
+    if not t.ideal then note('等待完整有效分段') end
+    if t.ideal then note('理论圈速由各段最佳拼接，仅供复盘') end
+    if v.progress then row('本组计时',v.progress) end
+  elseif tab==3 then
+    local a=v.fuel
+    pair('当前油量',a.litres and ('%.1f L'):format(a.litres) or '—','预计续航',
+      a.off and '不消耗' or a.laps and ('%.1f 圈'):format(a.laps) or '—')
+    if not a.off then
+      row('游戏估算油耗',a.per and ('%.2f L / 圈'):format(a.per) or '等待样本')
+      if a.margin then
+        row('本组余量估计',('%+.1f L'):format(a.margin),a.margin<0 and alert or mint)
+        note('按剩余整圈估算，不含出场和回房')
+      end
+    end
+    thin(x,y,w) y=y+gap
+    note('胎芯温度  /  动态胎压')
+    local cw=(w-gap)/2
+    for i,title in ipairs({'左前','右前','左后','右后'}) do
+      local t=v.corners[i]
+      local l=x+(i-1)%2*(cw+gap)
+      box(l,y,cw,r*2.23,card,7)
+      text(l+9,y+3,cw-18,r*.68,title,f-2,dim)
+      text(l+9,y+r*.64,cw-18,r*.79,t.temp and ('%.0f °C'):format(t.temp) or '—',f+3,light,-1,bold)
+      text(l+9,y+r*1.4,cw-18,r*.72,t.psi and ('%.1f psi'):format(t.psi) or '—',f-1,blue)
+      if i%2==0 then y=y+r*2.23+gap end
+    end
+  else
+    local s=v.scan
+    row('AI 驾驶',v.version)
+    row('CSP',v.patch)
+    row('主要接口',v.interfaces and '可用' or '部分缺失',v.interfaces and light or alert)
+    local busy=s and s.worker
+    if v.parked and not busy then
+      request=button('scan',x,y,w,r*1.14,s and '重新检查' or '检查插件和全部赛道',f,card,mint)
+      y=y+r*1.14+gap
+    elseif busy then note(v.parked and '正在逐项检查…' or '已挂起 · 停车后继续',alert)
+    else note('停止驾驶并停车后可检查',alert) end
+    if s then
+      if s.failed then note('扫描未完成 · 接口或文件不可用',alert) end
+      row('文件匹配',('%d / %d'):format(s.checked-#s.changed-s.unknown,s.total))
+      if s.unknown>0 then row('未验证',tostring(s.unknown),alert) end
+      for _,file in ipairs(s.changed) do note('待核对  '..file,alert) end
+      row('路线可解析',('%d / %d'):format(s.good,s.n))
+      if s.finished and s.n==0 then note('未找到可读布局',alert) end
+      note('文件可解析不代表实车通过')
+      if #s.bad>0 then
+        thin(x,y,w) y=y+gap
+        note('待复核布局  /  主线 · 维修区')
+        for _,bad in ipairs(s.bad) do row(bad.key,bad.main..' · '..bad.pit,alert) end
+      end
+    else
+      note('按需运行，离开此页暂停扫描')
+    end
+  end
+  ui.setCursor(vec2(x,y+4))
+  ui.dummy(vec2(1,2))
+  return request
+end
+
+function P.engineer(v,d,zoom)
+  local width,height=ui.availableSpaceX(),ui.availableSpaceY()
+  if width<170 or height<112 then return end
+  local origin=ui.getCursor()
+  local f=clamp(floor(width/21+.5)+(zoom or 0),16,24)
+  local pad=clamp(floor(width*.045),9,22)
+  local x,y,w=origin.x+pad,origin.y,width-pad*2
+  box(origin.x,origin.y,width,height,bg,9)
+  local h=clamp(height*.088,34,50)
+  local active=d.tab or 1
+  for i,s in ipairs({'检查','圈速','车辆','兼容'}) do
+    local l=x+(i-1)*w/4
+    if hit('engineering'..i,l,y,w/4,h) then d.tab=i end
+    text(l,y,w/4,h,s,f,active==i and mint or dim,0,bold)
+    box(l,y+h-2,w/4,active==i and 2 or 1,active==i and mint or edge)
+  end
+  local request
+  ui.setCursor(vec2(origin.x,y+h+pad*.65))
+  ui.childWindow('##pitwall'..active,vec2(width,height-h-pad*.65-2),false,ui.WindowFlags.ThinScrollbar,function()
+    local a=ui.getCursor()
+    request=wallBody(v,active,a.x+pad,a.y,ui.availableSpaceX()-2*pad,f)
+  end)
+  return request
+end
+
 local function drawer(v,out,p,x,y,w,avail,wide)
   local f=p.f
   local r=floor(f*2.18)
@@ -309,7 +461,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
     end
   end
-  if v.plan and v.plan.pos and p.page~='history' then
+  if v.plan and v.plan.pos and p.page~='history' and (p.page~='main' or v.between) then
     section(('队列 %d / %d'):format(v.plan.pos,v.plan.count),v.between and '等待发车' or '运行中')
     text(x,y,w,r,v.spec,f+2,mint,-1,bold) y=y+r
     text(x,y,w,r,v.plan.order,f,light) y=y+r+gap
@@ -382,11 +534,29 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         y=y+h+gap
       end
       stat(history and '历史最快' or '本次最快',b.rows:match('有效最快|([^\n]+)') or '—',history and blue or mint)
-      for key,value in b.rows:gmatch('([^|\n]+)|([^\n]+)') do
-        if key=='保护 / 重复' or key=='走线可比 / 胜' or key=='同档上次' then
-          thin(x,y,w) y=y+gap
+      local summary={'计时尝试','有效 / 无效','结束原因','最优连续五圈','版本'}
+      local shown={['有效最快']=true}
+      for _,key in ipairs(summary) do
+        local value=b.rows:match(key..'|([^\n]+)')
+        if value then
+          row(key,value,key=='结束原因' and b.state~='完成' and alert or light)
+          shown[key]=true
         end
-        if key~='有效最快' then row(key,value,value=='无效' and alert or light) end
+      end
+      if history and b.state~='完成' and not shown['结束原因'] then row('结束原因','未记录',alert) end
+      y=y+gap
+      local expanded=p.menu=='metrics'
+      if button('metrics',x,y,w,r,expanded and '收起详细指标  −' or '展开详细指标  ＋',f-1,card,blue) then
+        out.menu=not expanded and 'metrics' or false
+      end
+      y=y+r+gap
+      if expanded then
+        for key,value in b.rows:gmatch('([^|\n]+)|([^\n]+)') do
+          if key=='保护 / 重复' or key=='走线可比 / 胜' or key=='同档上次' then
+            thin(x,y,w) y=y+gap
+          end
+          if not shown[key] then row(key,value,value=='无效' and alert or light) end
+        end
       end
     else
       text(x,y,w,r,history and '暂无历史测试' or '等待出场',f,dim)
@@ -532,6 +702,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         or not v.timed and '出场圈' or ('第 '..(v.attempts+1)..total..' 圈')
       caption='有效 '..v.valid..' · '..caption
     end
+    if v.plan and v.plan.pos and v.training then title=('%d/%d  ·  '):format(v.plan.pos,v.plan.count)..title end
     local advisory=v.grip and v.grip.suggest and not v.finishing
     if advisory then caption='低抓 · 建议换胎' end
     label(x,y,w,1.6*f,title,caption,f-1,(v.frozen or advisory) and alert or mint)
@@ -599,14 +770,16 @@ function P.draw(v,prefs)
   end
   y=y+h+2
   local nav=height>=160 and clamp(floor(height*.073),26,44) or 0
-  local keys={'main','benchmark','history'}
+  local keys={'main','benchmark','history','engineer'}
   if nav>0 then
-    for i,title in ipairs({'驾驶','测试','历史'}) do
-      local l=x+(i-1)*w/3
+    for i,title in ipairs({'驾驶','测试','历史','工程'}) do
+      local l=x+(i-1)*w/4
       local on=p.page==keys[i]
-      if hit('tab_'..keys[i],l,y,w/3,nav) then out.page=keys[i] end
-      text(l,y-1,w/3,nav,title,f-1,on and mint or dim,0,bold)
-      box(l,y+nav-2,w/3,on and 2 or 1,on and mint or edge)
+      if hit('tab_'..keys[i],l,y,w/4,nav) then
+        if i==4 then out.engineer=true else out.page=keys[i] end
+      end
+      text(l,y-1,w/4,nav,title,f-1,on and mint or dim,0,bold)
+      box(l,y+nav-2,w/4,on and 2 or 1,on and mint or edge)
     end
   end
   y=y+nav+3
