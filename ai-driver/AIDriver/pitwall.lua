@@ -99,8 +99,8 @@ end
 
 -- SHA-256 values for the packaged payload excluding this checksum holder.
 local files={
-  ['manifest.ini']='ab47a4fcc68b6b31a7294a086981685dd8f34cce21e6c2cb9811afcd215d8361',
-  ['AIDriver.lua']='d78fc0cb4fbb8d817f6eb54916c913cf5c08630002f25993e44328d32aa4a6dd',
+  ['manifest.ini']='c8452413c6df7fcd44406716e99fb42ec8df2a6a846f480a01a982c360495868',
+  ['AIDriver.lua']='530db2086fe040293a6e30caa12f940fc40b3ba64c5dd84e8399540887b95031',
   ['driver.lua']='e475e4b8e5529a548d32533f667b77eb174dcb10fadef4744cf0ac6d9d11ca59',
   ['experience.lua']='1b570dd294aef60c764f8d2fdd39d8e010db159934552d702fe1710b62b586f1',
   ['racing_line.lua']='7aec22dd7be7ac09c7f0d0d1f3cd1fdbc5dd2fbd9ada222cb1f9c0572dcf5112',
@@ -143,7 +143,7 @@ local files={
   ['pedal_trace.lua']='ab51e0609dfc64feec3ee293149b5c7468bf94693127d2273d63ee65d3e7e19e',
   ['course.lua']='09b5eb34c61fbb8593b78142dd3f41bb7ad6e7cc68c6c3d9fb4bcb65c42d37d3',
   ['group_search.lua']='7c305182e12fdbaa5a08b8dd5491c4a4849f7cb62e7b8a63366ff7a203cf5e86',
-  ['benchmark.lua']='874945734afdb8db60df4727e5a14618bdadf68d77d0eb623d374c558eb7cbe6',
+  ['benchmark.lua']='0f7b464915892dadb98b9abb41cdefbbe2447833422a0c5c647cf4b223e9af1a',
   ['axle_budget.lua']='07159de8b1f2ea38d0b2194170443cc5640ce96a9124fb97eb5a84f9aab3ba72',
   ['tyre_state.lua']='166f957a3a81a92d4522824064ad8adef513e635974208bcf3ac0c090d48eab3',
   ['protocol.lua']='97114b78024663bcc665d7230f8c94d9cdac6d6d65da3ff4df41ed7a3c01b4dd',

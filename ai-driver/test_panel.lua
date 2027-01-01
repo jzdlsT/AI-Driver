@@ -424,7 +424,8 @@ end
 game.raceSessionType,game.tyreConsumptionRate=1,0
 car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
 local function complete(offset)
-  if report.spec.cold then
+  local done=report.n
+  if report.spec.cold and done==0 then
     assert(report.explore and report.explore.adaptive==(not report.spec.legacy))
     assert(report.dash.model.n==0)
     report.dash.model.n=20
@@ -438,9 +439,9 @@ local function complete(offset)
     assert(c.base==1.25 and c.value==1.25 and not c.pending and report.restored==1)
     report.recallSeconds,report.gainSeconds=95,70
   end
-  for i=1,report.budget do B.lap(report,i,110000+i+(offset or 0),true,false,report.dash.model,true) end
+  for i=done+1,report.budget do B.lap(report,i,110000+i+(offset or 0),true,false,report.dash.model,true) end
   driver.finishing=true
-  car.lapCount=car.lapCount+report.budget+1
+  car.lapCount=car.lapCount+report.budget-done+(done==0 and 1 or 0)
   driver.parkingBrake=.55
   ctrl.brake=0 -- host may already have cleared the override when release runs
   script.update(.05)
@@ -775,3 +776,122 @@ assert(report.spec.id=='N' and report.shadow and report.shadow.all.n==0)
 complete()
 advance()
 print('PASS integrated L R O N, 100 attempts in background, observer toggle and independent 80-attempt queue')
+
+-- Field #19. CSP hides the app on the same frame as Esc. Keep the
+-- in-flight O report, its learned state and the subsequent N task.
+interact('tab_benchmark')
+interact('cold076')
+interact('bench_start')
+assert(report.spec.id=='O' and report.shadow)
+local serialO,driverO,ctrlO,closedO,shadowO=last.serial,driver,ctrl,closed,report.shadow
+report.dash.model.n=2656
+for j=1,21 do B.lap(report,j,130000-j*100,true,false,report.dash.model,true) end
+driver.pit,driver.dirty,driver.attempts=nil,false,21
+car.isInPit,car.lapCount,car.timestamp=false,44,5564881.48
+driver.lap,driver.brake,driver.gas=44,0,.68657
+ctrl.brake,ctrl.gas,ctrl.steer=0,.68657,.01809
+car.speedKmh,car.speedMs,car.gear,car.rpm=186.83,186.83/3.6,4,7739
+car.splinePosition=.2889401
+a=car.splinePosition*math.pi*2
+car.position={x=100*math.cos(a),y=0,z=100*math.sin(a)}
+car.look={x=-math.sin(a),z=math.cos(a)}
+report.lastStamp=car.timestamp
+local function retained()
+  assert(report.result=='进行中' and report.n==21 and driverO==driver and ctrlO==ctrl
+    and last.serial==serialO and closed==closedO and report.shadow==shadowO,table.concat(logs,' '):sub(-300))
+end
+local opened=false
+ac.isWindowOpen=function(id) assert(id=='main') return opened end
+game.isPaused,game.isLive=true,false
+script.update(0)
+game.isWindowForeground=false
+script.windowHidden()
+script.update(90)
+retained()
+game.isWindowForeground=true
+local t0=driver.time
+game.isPaused,game.isLive,opened=false,true,true
+car.timestamp=car.timestamp+16
+script.update(90)
+retained()
+assert(not driver.gamePause and not report.gapThis and math.abs(driver.time-t0-.016)<1e-5)
+-- Reverse callback order, duplicate hides and a redraw after the first update.
+game.isPaused,game.isLive,opened=true,false,false
+script.windowHidden()
+script.windowHidden()
+script.update(0)
+retained()
+game.isPaused,game.isLive=false,true
+script.update(0)
+retained()
+opened=true
+interact()
+car.timestamp=car.timestamp+16
+script.update(.016)
+retained()
+assert(not driver.gamePause and not report.gapThis)
+-- Alt-Tab before AC sets isPaused, then non-live while minimized.
+game.isWindowForeground,opened=false,false
+script.windowHidden()
+game.isLive=false
+t0=driver.time
+for j=1,10 do script.update(1) end
+retained()
+assert(driver.time==t0)
+game.isPaused=true
+script.update(1)
+game.isWindowForeground,game.isPaused=true,false
+script.update(.016)
+game.isLive,opened,car.physicsAvailable=true,true,false
+script.update(.016)
+retained()
+assert(driver.gamePause and driver.time==t0)
+car.physicsAvailable=true
+car.timestamp=car.timestamp+16
+script.update(3)
+retained()
+assert(not driver.gamePause and not report.gapThis and math.abs(driver.time-t0-.016)<1e-5)
+-- A live background with an open app must continue to drive.
+game.isWindowForeground=false
+script.windowHidden()
+t0=driver.time
+car.timestamp=car.timestamp+16
+script.update(.016)
+retained()
+assert(driver.time>t0 and not driver.foreground)
+car.isInPit,car.speedMs,car.speedKmh,car.gas,car.brake=true,0,0,0,0
+assert(report.dash.model.n>=2656)
+complete()
+assert(report.valid==40 and report.cleanN==40 and report.laps[21]==127900 and report.laps[22]==110022)
+game.isPaused,game.isLive,opened=true,false,false
+script.windowHidden()
+timer=timer+90
+script.update(90)
+assert(last.serial==serialO)
+game.isPaused,game.isLive,opened=false,true,true
+advance()
+assert(last.serial==serialO+1 and report.spec.id=='N' and report.n==0,table.concat(logs,' '):sub(-300))
+complete()
+advance()
+assert(last.state=='完成' and restarts==0)
+game.isWindowForeground=true
+again()
+game.isPaused,game.isLive,opened=true,false,false
+script.update(0)
+script.windowHidden()
+game.isPaused,game.isLive=false,true
+advance()
+assert(last.state=='中断')
+-- A manual stop during the focus pause invalidates the resume token.
+opened=true
+again()
+game.isWindowForeground,game.isPaused,game.isLive=false,true,false
+script.windowHidden()
+script.update(.016)
+game.isWindowForeground=true
+interact('manual')
+local stopped=last.serial
+game.isPaused,game.isLive=false,true
+advance()
+assert(last.state=='中断' and last.serial==stopped)
+print('PASS pause plus CSP hide, O 21 retained, redraw, parked continuation to N and actual close')

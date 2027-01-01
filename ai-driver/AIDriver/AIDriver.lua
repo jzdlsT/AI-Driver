@@ -359,7 +359,7 @@ ac.onSessionStart(function()
   journal=nil
   memory,store,profile=nil,nil,nil
 end)
-function script.windowHidden()
+local function closeMain()
   visible=false
   cancelQueue()
   H.clear(hand)
@@ -738,6 +738,11 @@ local function beginSelection()
   runBenchmark(selection[1],lockWear)
   if not input then cancelQueue(status) elseif queue then queue.armed=true end
 end
+-- Minimized AC can stop live updates before the pause bit changes.
+-- A live background practice should continue normally.
+local function suspended()
+  return sim.isPaused or (not sim.isWindowForeground and not sim.isLive and not sim.isInMainMenu)
+end
 local function advance(dt)
   local q=queue
   -- Menus can freeze simulation time. Count elapsed real time for the
@@ -752,7 +757,7 @@ local function advance(dt)
     car=ac.getCarID(0),track=ac.getTrackFullID('-'),focus=sim.isWindowForeground,
     speed=car.speedMs,x=car.position.x,z=car.position.z,
     stopped=car.speedMs>=0 and car.speedMs<.05,gas=car.gas,brake=car.brake,
-    pit=car.isInPit,menu=sim.isInMainMenu,paused=sim.isPaused,
+    pit=car.isInPit,menu=sim.isInMainMenu,paused=suspended(),
     ready=not available(true) and drivingView()})
   local function interrupt(why)
     -- Preselect only unstarted items. No auto-resume after a cancellation.
@@ -1526,7 +1531,7 @@ local function clearStraight()
   return true
 end
 -- A game pause suspends the current override only. Never create an
--- override here: release, reset, hiding the app and session changes win.
+-- override here: release, reset, confirmed close and session changes win.
 local function pauseFrame(d,dt)
   if bench and bench.shadow then bench.observer.cut(bench.shadow) end
   local p=d.gamePause
@@ -1542,9 +1547,9 @@ local function pauseFrame(d,dt)
     release('Session reset')
     return
   end
-  if sim.isPaused then return end
+  if suspended() then return end
   -- AC can still be rebuilding the physics timer on the first resume frames.
-  if not sim.isLive and not sim.isInMainMenu then
+  if (not sim.isLive or not car.physicsAvailable) and not sim.isInMainMenu then
     p.wait=(p.wait or 0)+math.min(.1,math.max(dt,0))
     if p.wait<.3 then return end
   end
@@ -1560,7 +1565,46 @@ local function pauseFrame(d,dt)
   log(('Pause ended lap=%s physics_ms=%s'):format(tostring(car.lapCount),tostring(span)))
   return dt
 end
+-- CSP can call FUNCTION_ON_HIDE during pause or loss of focus. Bind
+-- this transient flag to the existing driver/parked queue, never a new run.
+function script.windowHidden()
+  local owner=state or queue
+  if visible and owner and (state and input or not state and queue.phase=='parked')
+      and (sim.isPaused or owner.gamePause or not sim.isWindowForeground) and not guard() then
+    if state and suspended() and not state.gamePause then pauseFrame(state,0) end
+    if not state then owner.stamp,owner.still=nil,0 end
+    if not owner.pauseHidden then
+      owner.pauseHidden=true
+      log(('Pause hide %s paused=%s focus=%s live=%s'):format(state and 'driving' or 'parked',
+        tostring(sim.isPaused),tostring(sim.isWindowForeground),tostring(sim.isLive)))
+    end
+    return
+  end
+  closeMain()
+end
+
+local function confirmMain(owner,source)
+  owner.pauseHidden,owner.waitDraw=nil,nil
+  log('Pause main confirmed '..source)
+end
+
 local function update(dt)
+  local owner=state or queue
+  if owner and owner.pauseHidden and not suspended() then
+    if guard() then closeMain() return 0 end
+    local ok,opened=pcall(ac.isWindowOpen,'main')
+    if ok and opened==true then
+      confirmMain(owner,'open')
+    elseif (sim.isLive and car.physicsAvailable) or sim.isInMainMenu then
+      -- update can precede windowMain. Allow one redraw, without ticking
+      -- controls, launching a task or re-opening a user-closed window.
+      if owner.waitDraw then
+        log('Pause main not confirmed open='..tostring(ok and opened))
+        closeMain()
+      else owner.waitDraw=true end
+      return 0
+    end
+  end
   if visible then
     local ok,pressed=pcall(Controls.press,hand,sim.isWindowForeground)
     if ok and pressed and queue and not state then cancelQueue() return end
@@ -1570,7 +1614,7 @@ local function update(dt)
     end
   end
   if queue and not state then advance(dt) return end
-  if state and input and (sim.isPaused or state.gamePause) then
+  if state and input and (suspended() or state.gamePause) then
     dt=pauseFrame(state,dt)
     if not dt then return 0 end
   end
@@ -1614,7 +1658,7 @@ function script.update(dt)
   local ok,result=pcall(update,dt)
   if not ok then release(tostring(result))
   elseif result then dt=result end
-  if not sim.isPaused and not (state and state.gamePause) then
+  if not suspended() and not (state and state.gamePause) then
     pcall(Pedals.sample,history,dt,car.gas,car.brake,sim.isInMainMenu or not sim.isLive)
   end
   if recorder and not recorder.closed and not recorder.failed then
@@ -1952,6 +1996,8 @@ local function responsive()
 end
 
 function script.windowMain(dt)
+  local owner=state or queue
+  if owner and owner.pauseHidden and not suspended() then confirmMain(owner,'draw') end
   if panel and ui.dwriteDrawTextClipped and ui.invisibleButton and ui.childWindow then
     local ok,err=pcall(responsive)
     if ok then return end
@@ -1963,4 +2009,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.6')
+log('Ready 0.7.6.1')
