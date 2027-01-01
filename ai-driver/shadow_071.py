@@ -38,7 +38,7 @@ def windows(raw):
     return x, y[:, None]
 
 
-def linear(x, y):
+def linear(x, y, weights=False):
     """Recursive least squares on the training streams, frozen before holdouts."""
     x = x.reshape(len(x), -1)
     w = np.zeros((x.shape[1]+1, 1))
@@ -49,6 +49,8 @@ def linear(x, y):
         k = u/(1+u @ z)
         w += k[:, None]*(target-z @ w)
         cov -= np.outer(k, u)
+    if weights:
+        return w
     return lambda a: a.reshape(len(a), -1) @ w[:-1] + w[-1]
 
 
@@ -92,7 +94,7 @@ def gradients(p, x, y):
     return grad
 
 
-def fit(x, y, recurrent, seed):
+def fit(x, y, recurrent, seed, weights=False):
     rng = np.random.default_rng(seed)
     hidden = 8 if recurrent else 12
     shapes = ([(x.shape[2]+hidden+1, hidden)]*3 if recurrent else
@@ -114,6 +116,8 @@ def fit(x, y, recurrent, seed):
                 m[i] = .9*m[i]+.1*grad
                 v[i] = .999*v[i]+.001*grad**2
                 p[i] -= .01*m[i]/(1-.9**step)/(np.sqrt(v[i]/(1-.999**step))+1e-8)
+    if weights:
+        return p
     return lambda a: forward(p, a)[0]
 
 

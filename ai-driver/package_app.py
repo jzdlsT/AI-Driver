@@ -33,7 +33,8 @@ FILES_0711=FILES_069+('axle_budget.lua','tyre_state.lua')
 FILES_073=FILES_0711+('protocol.lua','telemetry.lua','wear_lab.lua')
 FILES_074=FILES_073+('test_queue.lua',)
 FILES_0751=FILES_074+('practice_memory.lua',)
-FILES=FILES_0751+('pitwall.lua',)
+FILES_0754=FILES_0751+('pitwall.lua',)
+FILES=FILES_0754+('adaptive.lua','shadow.lua','shadow_weights.lua')
 AC=Path(r'D:\SteamLibrary\steamapps\common\assettocorsa')
 REL=Path('apps/lua/AIDriver')
 OUT=HERE.parent/'build/ai'
@@ -70,7 +71,7 @@ def game_path():
 def panel_checks():
     # Packaged Lua checks these source files only on request, never during driving.
     return '\n'.join("  ['%s']='%s'," % (f,sha256((HERE/'AIDriver'/f).read_bytes()).hexdigest())
-                     for f in FILES_0751)
+                     for f in FILES if f!='pitwall.lua')
 
 def package():
     if panel_checks() not in (HERE/'AIDriver/pitwall.lua').read_text('utf8'):

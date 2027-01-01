@@ -425,6 +425,12 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     end
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
+    if v.shadowEnabled~=nil then switch('shadowEnabled','模型旁路 · 只预测',v.shadowEnabled) end
+    if button('compare076',x,y,w,r,'0.7.6 对照  ·  100 圈',f,card,mint) then out.preset={8,7,9,10} end
+    y=y+r+5
+    if button('factors',x,y,bw,r,'记忆拆分 20',f,track,light) then out.preset={8,7} end
+    if button('cold076',x+bw+6,y,bw,r,'新旧对照 80',f,track,light) then out.preset={9,10} end
+    y=y+r+5
     if button('resume_short',x,y,bw,r,'补测 B1 + R',f,card,blue) then out.preset={2,7} end
     if button('resume_all',x+bw+6,y,bw,r,'全测跳过 A',f,card,blue) then out.preset={2,3,4,5,6,7} end
     y=y+r+5
@@ -433,7 +439,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     y=y+r+5
     local third=(w-12)/3
     if button('learn',x,y,third,r,'固定线',f,track,light) then out.preset={1} end
-    if button('preset2',x+third+6,y,third,r,'全选',f,track,light) then out.preset={1,2,3,4,5,6,7} end
+    if button('preset2',x+third+6,y,third,r,'原七项',f,track,light) then out.preset={1,2,3,4,5,6,7} end
     if button('preset3',x+2*third+12,y,third,r,'清空',f,track,light) then out.preset={} end
     y=y+r+gap
     for i,s in ipairs(v.modes) do
@@ -452,7 +458,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       text(x+w-right,y,right-9,h,s.laps..' 圈',fs,n and mint or light,1,bold)
       y=y+h+5
     end
-    if plan.rank[2] or plan.rank[3] or plan.rank[7] then
+    if plan.rank[2] or plan.rank[3] or plan.rank[7] or plan.rank[8] then
       text(x,y,w,r,plan.rank[1] and '复测使用本轮 A 快照' or '复测需已有同条件 A 快照',f,blue,0)
       y=y+r
     end
@@ -512,7 +518,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         ui.setCursor(vec2(x,y)) ui.dummy(vec2(1,2))
         return
       end
-      row('学习起点',v.recall and '车辆＋局部记忆' or v.paired and '冻结 A 组快照' or '独立冷启动')
+      row('学习起点',v.loadOnly and '车辆＋局部负荷' or v.recall and '车辆＋局部记忆' or v.paired and '冻结 A 组快照' or '独立冷启动')
       row('计时检查点',v.budget==10 and '1 / 5 / 10' or '1 / 5 / 10 / '..(v.budget or 30))
       row('出场圈','不计入')
       row('无效圈','计入尝试')
@@ -537,7 +543,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
         y=y+h+gap
       end
       stat(history and '历史最快' or '本次最快',b.rows:match('有效最快|([^\n]+)') or '—',history and blue or mint)
-      local summary={'计时尝试','有效 / 无效','结束原因','最优连续五圈','R − B1 前五','前五 − B1 前五','版本'}
+      local summary={'计时尝试','有效 / 无效','结束原因','最优连续五圈','R − B1 前五','前五 − B1 前五','R − L 前五','新 − 旧末五','预测样本 / 断点','版本'}
       local shown={['有效最快']=true}
       for _,key in ipairs(summary) do
         local value=b.rows:match(key..'|([^\n]+)')
@@ -555,7 +561,7 @@ local function drawer(v,out,p,x,y,w,avail,wide)
       y=y+r+gap
       if expanded then
         for key,value in b.rows:gmatch('([^|\n]+)|([^\n]+)') do
-          if key=='保护 / 重复' or key=='走线可比 / 胜' or key=='同档上次' then
+          if key=='旁路预测' or key=='保护 / 重复' or key=='走线可比 / 胜' or key=='同档上次' then
             thin(x,y,w) y=y+gap
           end
           if not shown[key] then row(key,value,value=='无效' and alert or light) end

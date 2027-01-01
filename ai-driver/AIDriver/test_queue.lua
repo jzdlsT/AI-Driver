@@ -29,6 +29,8 @@ function Q.new(list,lock,car,track)
   for n,i in ipairs(list) do items[n]=i end
   local rank=Q.summary(items).rank
   return {items=items,pos=1,lock=lock,car=car,track=track,phase='run',
+    loadComparison=rank[7] and rank[8] and {} or nil,
+    coldComparison=rank[9] and rank[10] and {} or nil,
     comparison=rank[2] and rank[7] and {} or nil}
 end
 -- Armed only by a successful foreground start, never persisted. A later
@@ -41,6 +43,7 @@ function Q.condition(q,key,condition,gain,b)
   if q.signature and q.signature~=signature then return '起始条件已变化' end
   if b.spec.paired and q.seed and b.seed~=q.seed then return 'A 快照已变化' end
   q.signature=signature
+  b.loadComparison,b.coldComparison=q.loadComparison,q.coldComparison
   if b.spec.paired then q.seed,b.comparison=b.seed,q.comparison end
 end
 function Q.park(q,b,archived,lastBrake,position)

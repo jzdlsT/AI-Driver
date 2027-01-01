@@ -424,7 +424,11 @@ end
 game.raceSessionType,game.tyreConsumptionRate=1,0
 car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
 local function complete(offset)
-  if report.spec.id=='A' then
+  if report.spec.cold then
+    assert(report.explore and report.explore.adaptive==(not report.spec.legacy))
+    assert(report.dash.model.n==0)
+    report.dash.model.n=20
+  elseif report.spec.id=='A' then
     report.dash.model.n=20
     local c=report.practice.cells[0]
     c.base,c.value,c.visits,c.pending=1.25,1.65,2,true
@@ -741,3 +745,33 @@ advance()
 assert(report.vsB==-14538 and last.rows:find('R − B1 前五|-14.538 s',1,true))
 assert(restarts==0 and last.state=='完成' and last.serial==serialBefore+2)
 print('PASS R then B1 background continuation, pit rebound, fresh comparison and no initial background start')
+
+game.isWindowForeground=true
+interact('tab_benchmark')
+interact('compare076')
+interact()
+assert(labels['开始 4 项 · 100 圈'])
+interact('shadowEnabled')
+interact('bench_start')
+game.isWindowForeground=false
+for _,id in ipairs({'L','R','O','N'}) do
+  assert(report.spec.id==id and not report.shadowEnabled and not report.shadow,id..' '..table.concat(logs,' '):sub(-270))
+  if report.spec.recall then assert(report.seed=='23') end
+  complete((id=='N' or id=='R') and -300 or 0)
+  if id=='R' then assert(report.vsLoad==-300) end
+  if id=='N' then assert(report.coldLast==-300 and report.coldFirst==-300) end
+  advance()
+end
+assert(last.state=='完成')
+game.isWindowForeground=true
+interact('tab_benchmark')
+interact('shadowEnabled')
+interact('cold076')
+interact('bench_start')
+assert(report.spec.id=='O' and report.shadow and report.shadowEnabled)
+complete()
+advance()
+assert(report.spec.id=='N' and report.shadow and report.shadow.all.n==0)
+complete()
+advance()
+print('PASS integrated L R O N, 100 attempts in background, observer toggle and independent 80-attempt queue')

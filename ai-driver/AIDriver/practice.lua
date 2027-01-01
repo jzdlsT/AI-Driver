@@ -1,6 +1,7 @@
 -- Session-only exploration for solo practice. Compare local load estimates,
 -- pedal changes and line changes without a lap-wide pace parameter.
 local P={}
+local Adaptive=require('./adaptive')
 local Course=require('./course')
 local Groups=require('./group_search')
 local Lift=require('./lift_test')
@@ -142,6 +143,7 @@ function P.fail(m,s,approaches)
     Lift.cancel(m,(i+j)%m.n)
     local c=m.cells[(i+j)%m.n]
     if c.value>1 and not c.hold then
+      if m.adaptive then Adaptive.incident(m,c) end
       c.bad=min(c.bad or c.value,c.value)
       if not c.pending then c.base=c.previous or 1 end
       if c.base>=c.bad then c.base=1 end
@@ -183,13 +185,18 @@ local function window(rows,i,n,nextRows)
   return r
 end
 
-local function propose(c,r,support)
-  if r.need<.035 then return false end
+local function propose(m,c,r,support)
+  if not m.adaptive and r.need<.035 then return false end
   -- More headroom when repeatedly lifting with little wheel angle.
   -- Information and a known failed attempt both shrink the next step.
   local step=support*(.08+.17*math.sqrt(r.need))/(1+2*r.steer+math.sqrt(c.visits)*.34)
-  if c.bad then step=min(step,(c.bad-c.base)*.5) end
-  if step<.01 then return false end
+  if m.adaptive then
+    step=Adaptive.step(m,c,r,step)
+    if not step then return false end
+  else
+    if c.bad then step=min(step,(c.bad-c.base)*.5) end
+    if step<.01 then return false end
+  end
   c.value,c.ref,c.pending,c.tries,c.confirm=c.base+step,r,true,0,nil
   c.used,c.boundRetry=false,nil
   return true
@@ -308,11 +315,17 @@ function P.cross(m,remaining,partial)
           elseif abs(dg)<=.008 and abs(db)<=.006 then flat=flat+1
           else unmatched=unmatched+1 end
         end
-        if m.grid and acted and gain>.003 and (m.support or .5)<.32 and not c.confirm then
+        local verdict=m.adaptive and Adaptive.evaluate(m,c,old,r,acted,gain,dg,db)
+        local win=acted and (m.adaptive and verdict=='win' or not m.adaptive and gain>.003)
+        if verdict=='rebase' then
+          reset(c)
+          c.stalled,retry=true,true
+        elseif m.grid and win and (m.support or .5)<.32 and not c.confirm then
           -- Less authority to correct an entry: require a second clean gain.
           c.confirm,c.used,c.wait,c.tries=true,false,seam,1
           retry=true
-        elseif acted and gain>.003 then
+        elseif win then
+          if m.adaptive then c.soft=nil end
           c.fresh=true
           c.previous,c.base=c.base,c.value
           c.visits,c.stalled=c.visits+1,false
@@ -320,7 +333,7 @@ function P.cross(m,remaining,partial)
           accepted[better]=tostring(i)
           reset(c)
         elseif acted and gain<-.008 or c.tries>=1 then
-          if acted then c.bad=min(c.bad or c.value,c.value)
+          if acted and not m.adaptive then c.bad=min(c.bad or c.value,c.value)
           elseif m.grid and not c.confirm and not c.used and not c.boundRetry then
             -- A failed actuator check is not a finding about available
             -- grip. Give pedal trials a turn, then retry from a fresh pass.
@@ -347,11 +360,11 @@ function P.cross(m,remaining,partial)
       elseif not retry then
         -- When other windows are improving, the approach is still
         -- changing. Re-measure now rather than skipping a new entry.
-        if m.quiet==0 then c.defer,c.unseen=nil,nil end
+        if not m.adaptive and m.quiet==0 then c.defer,c.unseen=nil,nil end
         if c.defer and c.defer>0 then
           c.defer=c.defer-1
           deferred=deferred+1
-        elseif propose(c,r,m.support or .5) then c.wait=seam end
+        elseif propose(m,c,r,m.support or .5) then c.wait=seam end
       end
     elseif c.pending then
       reset(c)
@@ -367,6 +380,12 @@ function P.cross(m,remaining,partial)
   m.tail,m.rows=m.rows,{}
   if partial then m.tail=nil end
   if not partial then m.quiet=(better==0 and (asked>0 or nextCount==0)) and m.quiet+1 or 0 end
+  -- Do not terminate a fixed-line study while a deferred local retest is due.
+  if m.adaptive and not partial and m.grid and m.grid.track.fixedLine then
+    for _,c in pairs(m.cells) do
+      if (c.defer or 0)>0 or c.soft or (c.watch or 0)>0 then m.quiet=0 break end
+    end
+  end
   if not partial and not m.route and not m.lift and (not m.grid or m.grid.track.fixedLine or m.groups and not m.survey and m.round>=7) and (m.quiet>=3 or nextCount==0 and m.quiet>=2) then
     P.abort(m)
     m.searching=false

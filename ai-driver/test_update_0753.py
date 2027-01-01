@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from package_app import FILES, panel_checks, HERE, REL
+from package_app import FILES_0754 as FILES, panel_checks, HERE, REL
 from update_022 import package_files
 from update_0753 import update
 

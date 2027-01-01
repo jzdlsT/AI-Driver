@@ -22,6 +22,8 @@ assert(m.cells[0].base==1.2 and m.cells[0].value==1.2 and not m.cells[0].pending
 assert(m.cells[0].learned.hold==.28 and m.cells[0].learned.press==.04 and m.cells[0].relief==.25)
 assert(m.cells[0].bad==1.6 and m.cells[0].visits==3 and m.cells[2].value==1)
 assert(Practice.factor(m,m.width*.5)==1.2)
+local load=assert(P.recover({spec=P.select(8),accepted=raw},course,noop))
+assert(load.practice.cells[0].base==1.2 and not load.practice.cells[0].learned and not load.practice.cells[0].relief)
 local frozen={practice=m,ready=true}
 local d={recalled=frozen,slip=0,steer=0,error=0,brake=0,utilization=.1,t=course}
 local car={s=.5/m.n,v=33,gear=3}
@@ -99,6 +101,25 @@ finish(base,121000)
 assert(base.savedCells==2 and not begin(7,'wet'))
 finish(begin(2),134000)
 local prior=base.bank.ref
+-- Read legacy A and keep ALL of its fields untouched, including B1/B2.
+do
+  local legacy={seed=base.bank.seed,local075=base.bank.local075,first='old',plan='old',ref='old'}
+  local current={seed='',local075='',first='',ref='',plan=''}
+  local function separate(_,k)
+    if k:match('^exp076:') then return current end
+    return legacy
+  end
+  for _,i in ipairs({8,7,2}) do
+    local f=B.new()
+    assert(P.open(f,P.select(i),separate,'EVO','dry',{label='off'},1))
+    P.load(f,{model=require('./response').new(),ffb=require('./steering_response').new()})
+    if i~=2 then assert(P.recover(f,course,noop)) f.recallSeconds,f.gainSeconds=1,1 end
+    B.prepare(f,nil,store,'EVO','dry',true,noop)
+    finish(f,121000)
+  end
+  assert(current.ref~='' and current.first~='' and current.seed=='')
+  assert(legacy.ref=='old' and legacy.first=='old' and legacy.local075==base.bank.local075)
+end
 local r=finish(begin(7),123000)
 assert(r.vsA==2000 and r.vsB==-11000 and r.retention=='达标' and r.bank.ref==prior)
 assert(finish(begin(7),123001).retention=='未达标')

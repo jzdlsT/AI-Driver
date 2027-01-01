@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.5.4',budget=30}
+local B={version='0.7.6',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -24,10 +24,25 @@ local function report(b)
       add('前五预判修正',('%.1f s'):format(b.gainSeconds or 0))
       add('前五踏板修正',('%.1f s'):format(b.pedalSeconds or 0))
       add('前五 − A 末五',delta(b.vsA))
-      add('前五 − B1 前五',delta(b.vsB))
+      if not b.spec.loadOnly and (not b.loadComparison or b.vsB) then add('前五 − B1 前五',delta(b.vsB)) end
       add('差距 ≤ 2 秒',b.retention or '待验证')
     end
     if b.spec.id=='B1' and b.vsB then add('R − B1 前五',delta(b.vsB)) end
+    if b.vsLoad then add('R − L 前五',delta(b.vsLoad)) end
+    if b.spec.cold then
+      add('探索器',b.spec.legacy and '原版' or '自适应')
+      if b.n>=5 then
+        local first=0
+        for j=1,5 do if b.clean[j] then first=first+b.clean[j] else first=nil break end end
+        add('可比前五',clock(first and first/5))
+      end
+      if b.coldComparison and b.coldComparison.O and b.coldComparison.N then
+        add('新 − 旧前五',delta(b.coldFirst))
+        add('新 − 旧末五',delta(b.coldLast))
+        add('旧末五基准',clock(b.target))
+        add('达标圈 旧 / 新',b.reached or '缺可比圈')
+      end
+    end
     if b.outcome then add('快照状态',b.outcome) end
     if b.pair then add('B2 − B1',b.pair) add('配对圈数',b.pairsClean or 0) end
   end
@@ -93,6 +108,11 @@ local function report(b)
     add('回油修正帧',tostring(b.grip.reopen))
     add('换胎建议圈数',tostring(b.grip.pit))
   end
+  if b.explore and b.explore.adaptive then require('./adaptive').report(b.explore,add) end
+  if b.asked>0 then add('可观测率',('%.1f%%'):format(100*b.observed/b.asked)) end
+  if b.shadowEnabled then
+    if not b.observer or not pcall(b.observer.report,b.shadow,add) then add('旁路预测','不可用') end
+  elseif b.shadowEnabled==false then add('旁路预测','关闭') end
   add('跨车迁移','待成对测试')
   return table.concat(rows,'\n')
 end

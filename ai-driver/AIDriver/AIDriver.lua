@@ -35,6 +35,7 @@ local Protocol,W,T=require('./protocol'),require('./wear_lab'),require('./teleme
 local recorder,lockWear=nil,false
 local Q=require('./test_queue')
 local selection,queue=Q.standard(),nil
+local shadowEnabled=true
 local bench,benchDB=nil,Bench.open(ac.storage)
 local past,pastIndex=Bench.history(benchDB),1
 local function learningStorage(layout,k)
@@ -392,6 +393,8 @@ local function initLearners(d,id)
   d.trials.corner=d.corner
   local opened,book=pcall(learningStorage,{groups=''},'group068:'..id)
   Trials.enablePractice(d.trials,track,opened and book or nil)
+  d.trials.practice.adaptive=not (bench and bench.spec.legacy)
+  if bench then bench.explore=d.trials.practice end
   trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
 end
 
@@ -567,6 +570,7 @@ local function start(fromPit,resuming,q)
   recorder=T.begin(carID,layout,'version='..Bench.version..'\nmode='..(bench and bench.spec.id or hand.mode)
     ..(bench and ('\nstart_ac_lap='..tostring(car.lapCount)) or '')
     ..(queue and ('\nqueue='..Q.summary(queue.items).order..'\nposition='..queue.pos) or '')
+    ..(bench and ('\nshadow='..tostring(bench.shadow~=nil)..'\nexplorer='..(bench.spec.fixed and 'frozen' or bench.spec.legacy and 'legacy' or 'adaptive')) or '')
     ..'\nprofile='..(profile or '-')..'\nconditions='..(bench and bench.condition or condition)
     ..'\nwear='..tostring(sim.tyreConsumptionRate)..'\nfreeze='..tostring(fixed),track)
   station.previous=nil
@@ -699,13 +703,24 @@ local function runBenchmark(index,lock,q)
   if not wear then status=why return end
   local spec=Protocol.select(index)
   local parked=sim.raceSessionType==ac.SessionType.Practice and car.isInPit and car.speedMs<.05
-  if (spec.paired or spec.id=='A') and (car.lapCount or 0)>0 and not parked then
+  if (spec.paired or spec.id=='A' or spec.cold) and (car.lapCount or 0)>0 and not parked then
     status='请停稳回房再测' return
   end
   -- The game lap counter can be non-zero. start() snapshots it, primes a
   -- new outlap and creates fresh driver, timing, learning and trace state.
   bench=Bench.new()
   bench.spec,bench.wear=spec,wear
+  bench.shadowEnabled=shadowEnabled
+  if shadowEnabled then
+    local ok,api=pcall(require,'./shadow')
+    if ok then
+      local ready,s=pcall(api.new)
+      if ready then
+        bench.observer,bench.shadow=api,s
+        bench.recordPrediction=function(msg) T.note(recorder,msg) end
+      end
+    end
+  end
   pastIndex=1
   bench.mode,bench.after,bench.freeze,bench.goal=hand.mode,hand.finishLap,freeze,goal
   hand.mode,freeze,goal='training',spec.fixed or false,spec.laps
@@ -1282,6 +1297,17 @@ local function tick(dt)
     input.gas=input.gas*alpha
     if alpha>=1 then d.resumeTime=nil end
   end
+  if bench and bench.shadow and bench.result=='进行中' then
+    local s=bench.shadow
+    if d.pit or d.recovery or d.finishing or d.resetWait or d.resumeTime or d.gap or d.discontinuity
+        or not (d.firstLine or d.lastCross) or car.lapCount~=d.lap or c.override or dt>.1
+        or not drivingView() or car.isInPitlane or car.isInPit then
+      bench.observer.cut(s)
+    else
+      bench.observer.frame(s,car.timestamp,car.speedKmh,input.gas,input.brake,input.steer,
+        bench.recordPrediction,track.dash.model,car.gear,track.vehicle.thrust,track.vehicle.braking)
+    end
+  end
   PedalSearch.executed(d,input.gas,input.brake)
   if track.dash then instrument(d,c) end
   if d.trials and not d.trials.disabled and not d.trials.paused and not d.pit
@@ -1502,6 +1528,7 @@ end
 -- A game pause suspends the current override only. Never create an
 -- override here: release, reset, hiding the app and session changes win.
 local function pauseFrame(d,dt)
+  if bench and bench.shadow then bench.observer.cut(bench.shadow) end
   local p=d.gamePause
   local reason=guard()
   if reason then release(reason) return end
@@ -1752,7 +1779,7 @@ local function engineering(dt)
     elseif not benchDB then reason='测试存档不可用'
     elseif policy~='self' or not labKey() then reason='车辆或赛道信息不足'
     elseif #selection>1 and sim.raceSessionType~=ac.SessionType.Practice then reason='队列需单车练习'
-    elseif (#selection>1 or ((first.paired or first.id=='A') and car.lapCount>0))
+    elseif (#selection>1 or ((first.paired or first.id=='A' or first.cold) and car.lapCount>0))
         and not (parked and car.isInPit and sim.raceSessionType==ac.SessionType.Practice) then reason='请先停稳回房'
     elseif car.gas>.1 or car.brake>.1 then reason='请松开踏板'
     elseif car.isInPit or car.isInPitlane then
@@ -1836,7 +1863,7 @@ local function responsive()
   if bench and bench.wear.failed then caption='胎损变化 · 收车' end
   if not active and manualLog then caption='手动 · 录制中' end
   if (active or queue) and sim.isPaused then caption='已暂停 · 继续游戏恢复' end
-  local vm={budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,recall=spec.recall,
+  local vm={shadowEnabled=shadowEnabled,budget=spec.laps,spec=spec.name,plan=plan,modes=Protocol.modes,paired=spec.paired,recall=spec.recall,loadOnly=spec.loadOnly,
     between=queue~=nil and not active,
     wearLabel=label,canLock=allowed,lockWear=lockWear,archiveLabel=T.label(recorder),manualLog=manualLog,
     grip=d and d.tyres,gripLabel=d and d.tyres and Tyres.label(d.tyres),
@@ -1902,6 +1929,7 @@ local function responsive()
       selection=out.preset
     end
     if out.standard or out.task or out.preset then status='手动驾驶' end
+    if out.shadowEnabled~=nil then shadowEnabled=out.shadowEnabled end
     if out.lockWear~=nil then lockWear=out.lockWear end
     if out.manualLog then
       if manualLog then T.close(recorder,'manual stop')
@@ -1935,4 +1963,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.5.4')
+log('Ready 0.7.6')
