@@ -45,7 +45,10 @@ function A.step(m,c,r,step)
   count(m,'issued')
   return step
 end
-function A.evaluate(m,c,old,r,acted,gain,dg,db)
+-- Link only consecutive accepted trials issued on the same reference
+-- pass. The first comparison already charged their common entry speed.
+-- A gap, a different reference, or a rejected action breaks the chain.
+function A.evaluate(m,c,old,r,acted,gain,dg,db,upstream)
   local noise=abs((r.g-r.gas)-(old.g-old.gas))+abs((r.b-r.brake)-(old.b-old.brake))
   c.noise=.75*(c.noise or 0)+.25*noise
   if not acted then
@@ -57,18 +60,26 @@ function A.evaluate(m,c,old,r,acted,gain,dg,db)
     return nil
   end
   c.stale,c.amplify=0,nil
-  if old.vIn and r.vIn and abs(r.vIn-old.vIn)>1.4 then
+  local entry=old.vIn and r.vIn and r.vIn-old.vIn
+  local linked=upstream and entry and entry>0 and r.vOut and old.vOut
+    and r.vOut>=old.vOut and r.localGas and old.localGas
+    and ((abs(r.localGas-old.localGas)>.008 and
+      (r.localGas-old.localGas)*(r.actualGas-old.actualGas)>0 and abs(r.actualGas-old.actualGas)>.006)
+      or (abs(r.localBrake-old.localBrake)>.006 and
+      (r.localBrake-old.localBrake)*(r.actualBrake-old.actualBrake)>0 and abs(r.actualBrake-old.actualBrake)>.004))
+  if entry and abs(entry)>1.4 and not linked then
     count(m,'entry')
     return 'rebase'
   end
   c.slope=max(abs(r.g-old.g),abs(r.b-old.b))/max(1e-9,c.value-c.base)
   -- Compare the whole downstream window and protect the next acceleration.
-  if old.vIn and r.vIn then gain=gain-max(0,r.vIn-old.vIn)/max(5,old.vIn) end
+  local adjusted=gain-(entry and max(0,entry)/max(5,old.vIn) or 0)
+  if not linked then gain=adjusted end
   local exitLoss=r.vOut and old.vOut and r.vOut<old.vOut-.45
   if exitLoss then count(m,'exit') end
   if gain>.003 and not exitLoss then
     count(m,'win')
-    return 'win'
+    return 'win',linked and (entry>1.4 or adjusted<=.003)
   end
   count(m,gain<-.008 and 'slower' or 'inconclusive')
   if gain<-.008 or exitLoss or c.tries>=1 then
@@ -78,9 +89,14 @@ function A.evaluate(m,c,old,r,acted,gain,dg,db)
   end
   return 'repeat'
 end
+function A.accept(m,shared)
+  count(m,'accepted')
+  if shared then count(m,'linked') end
+end
 function A.report(m,add)
   local t=m.evidence or {}
   local function pair(label,x,y) add(label,(t[x] or 0)..' / '..(t[y] or 0)) end
+  pair('实际采纳 / 连段采纳','accepted','linked')
   pair('发起 / 细化','issued','fine')
   pair('需求低 / 噪声内','lowDemand','belowNoise')
   pair('入口失配 / 出口损失','entry','exit')

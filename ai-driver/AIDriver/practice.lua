@@ -261,6 +261,8 @@ function P.cross(m,remaining,partial)
     m.support=high^4/(high^4+9.81^4)
   end
   m.decel,m.last,m.index=nil,nil,nil
+  m.pass=(m.pass or 0)+1
+  local priorIndex,priorPass
   local lastPedal=-3
   local accepted={}
   local asked,observed,better,blocked,nextCount,binding=0,0,0,0,0,0
@@ -296,6 +298,7 @@ function P.cross(m,remaining,partial)
     elseif seam and c.wait then
       c.wait=nil
     elseif r then
+      r.pass=m.pass
       local retry=false
       if c.pending then
         asked=asked+1
@@ -315,7 +318,12 @@ function P.cross(m,remaining,partial)
           elseif abs(dg)<=.008 and abs(db)<=.006 then flat=flat+1
           else unmatched=unmatched+1 end
         end
-        local verdict=m.adaptive and Adaptive.evaluate(m,c,old,r,acted,gain,dg,db)
+        local verdict,shared
+        if m.adaptive then
+          local together=not partial and not seam and not c.confirm and not c.danger
+            and priorIndex==i-1 and old.pass and priorPass==old.pass and old.pass==m.pass-1
+          verdict,shared=Adaptive.evaluate(m,c,old,r,acted,gain,dg,db,together)
+        end
         local win=acted and (m.adaptive and verdict=='win' or not m.adaptive and gain>.003)
         if verdict=='rebase' then
           reset(c)
@@ -325,7 +333,11 @@ function P.cross(m,remaining,partial)
           c.confirm,c.used,c.wait,c.tries=true,false,seam,1
           retry=true
         elseif win then
-          if m.adaptive then c.soft=nil end
+          if m.adaptive then
+            c.soft=nil
+            Adaptive.accept(m,shared)
+            if not c.danger and not c.confirm then priorIndex,priorPass=i,old.pass end
+          end
           c.fresh=true
           c.previous,c.base=c.base,c.value
           c.visits,c.stalled=c.visits+1,false

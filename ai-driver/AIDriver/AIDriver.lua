@@ -393,7 +393,8 @@ local function initLearners(d,id)
   d.trials.corner=d.corner
   local opened,book=pcall(learningStorage,{groups=''},'group068:'..id)
   Trials.enablePractice(d.trials,track,opened and book or nil)
-  d.trials.practice.adaptive=not (bench and bench.spec.legacy)
+  -- Candidate stays opt-in until the matched fixed-line gates pass.
+  d.trials.practice.adaptive=bench~=nil and bench.spec.candidate==true
   if bench then bench.explore=d.trials.practice end
   trialLog(('start context=%s session=%s'):format(id,journal and journal.id or '-'))
 end
@@ -570,7 +571,7 @@ local function start(fromPit,resuming,q)
   recorder=T.begin(carID,layout,'version='..Bench.version..'\nmode='..(bench and bench.spec.id or hand.mode)
     ..(bench and ('\nstart_ac_lap='..tostring(car.lapCount)) or '')
     ..(queue and ('\nqueue='..Q.summary(queue.items).order..'\nposition='..queue.pos) or '')
-    ..(bench and ('\nshadow='..tostring(bench.shadow~=nil)..'\nexplorer='..(bench.spec.fixed and 'frozen' or bench.spec.legacy and 'legacy' or 'adaptive')) or '')
+    ..(bench and ('\nshadow='..tostring(bench.shadow~=nil)..'\nexplorer='..(bench.spec.fixed and 'frozen' or bench.spec.candidate and 'linked077' or 'legacy')) or '')
     ..'\nprofile='..(profile or '-')..'\nconditions='..(bench and bench.condition or condition)
     ..'\nwear='..tostring(sim.tyreConsumptionRate)..'\nfreeze='..tostring(fixed),track)
   station.previous=nil
@@ -2009,4 +2010,4 @@ function script.windowMain(dt)
   if queue and not state then cancelQueue() end
   classic(dt)
 end
-log('Ready 0.7.6.1')
+log('Ready 0.7.7')

@@ -14,7 +14,9 @@ P.modes={
   {id='R',name='R · 局部记忆复测',laps=10,reference=true,paired=true,fixed=true,recall=true},
   {id='L',name='L · 仅恢复负荷',laps=10,reference=true,paired=true,fixed=true,recall=true,loadOnly=true},
   {id='O',name='O · 原探索器',laps=40,reference=true,cold=true,legacy=true},
-  {id='N',name='N · 新探索器',laps=40,reference=true,cold=true}
+  {id='N',name='N · 连段试探',laps=40,reference=true,cold=true,candidate=true},
+  {id='O5',name='O5 · 原版短测',laps=5,reference=true,cold=true,legacy=true,short=true},
+  {id='N5',name='N5 · 连段短测',laps=5,reference=true,cold=true,candidate=true,short=true}
 }
 P.labels={}
 for i,s in ipairs(P.modes) do P.labels[i]=s.name..'  ·  '..s.laps..' 圈' end
@@ -120,9 +122,11 @@ local function cold(b)
       or b.samples==0 then b.outcome='条件不符' return end
   local t=b.coldComparison
   if not t then return end
-  t[b.spec.id]={first=five(b,1),last=five(b,b.budget-4),clean=b.clean}
+  local id=b.spec.candidate and 'N' or 'O'
+  t[id]={first=five(b,1),last=five(b,b.budget-4),clean=b.clean}
   if not t.O or not t.N then return end
   if t.O.first>0 and t.N.first>0 then b.coldFirst=(t.N.first-t.O.first)/5 end
+  if b.spec.short then return end
   if t.O.last>0 and t.N.last>0 then
     b.coldLast=(t.N.last-t.O.last)/5
     -- Same target for both: the old learner's mean of its last five clean attempts.

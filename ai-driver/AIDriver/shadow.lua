@@ -1,6 +1,7 @@
 -- Frozen 10 Hz instrument-only observers. No write path to the controller.
 local R=require('./response')
 local W=require('./shadow_weights')
+local D=require('./residual')
 local S={}
 local abs,exp,floor=math.abs,math.exp,math.floor
 local function tanh(x) return 2/(1+exp(-2*x))-1 end
@@ -10,10 +11,10 @@ local function dot(w,x)
   return v
 end
 local function group()
-  return {n=0,sum={0,0,0,0,0},hist={{},{},{},{},{}},live=0}
+  return {n=0,sum={0,0,0,0,0,0,0},hist={{},{},{},{},{},{},{}},live=0,paired=0}
 end
 function S.new()
-  return {reg=assert(R.decode(W.regression)),hist={},due={},all=group(),power=group(),
+  return {residual=D.new(),reg=assert(R.decode(W.regression)),hist={},due={},all=group(),power=group(),
     brake=group(),turn=group(),calls=0,total=0,peak=0,cuts=0,h={},u={},z={},r={}}
 end
 function S.predict(s,x)
@@ -40,6 +41,7 @@ end
 local function add(t,p,y)
   t.n=t.n+1
   if p[5] then t.live=t.live+1 end
+  if p[7] then t.paired=t.paired+1 end
   for i=1,#p do
     local err=abs(p[i]-y)
     t.sum[i]=t.sum[i]+err
@@ -51,6 +53,7 @@ end
 function S.cut(s)
   if s and s.last then
     s.last,s.next,s.v,s.hist,s.due=nil,nil,nil,{},{}
+    D.cut(s.residual)
     s.cuts=s.cuts+1
   end
 end
@@ -75,10 +78,18 @@ local function sample(s,t,data)
     assert(abs(p[i])<math.huge)
   end
   -- Separate deployed comparator. It has its own gear history and may
-  -- adapt during A. Never pass it as a feature to the four frozen models.
+  -- adapt during A. Only the two diagnostic residual heads can see it.
   if data[5] then p[5]=data[5] end
+  -- Both residual heads use the same frozen forecasts and the deployed
+  -- comparator. Predictions are enqueued before a delayed label arrives.
+  local ticket
+  if not s.disabled then
+    local ok,result=pcall(D.predict,s.residual,t,p)
+    if ok then ticket=result else s.disabled=true end
+    if ticket then p[6],p[7]=ticket.linear,ticket.net end
+  end
   local due=s.due
-  due[#due+1]={v=v,p=p,t=t,power=g>=.45,brake=b>=.2,turn=turn>=.05}
+  due[#due+1]={ticket=ticket,v=v,p=p,t=t,power=g>=.45,brake=b>=.2,turn=turn>=.05}
   if #due<3 then return end
   local d=table.remove(due,1)
   local actual=(v-d.v)*5
@@ -86,6 +97,11 @@ local function sample(s,t,data)
   if d.power then add(s.power,d.p,actual) end
   if d.brake then add(s.brake,d.p,actual) end
   if d.turn then add(s.turn,d.p,actual) end
+  if d.ticket and not s.disabled then
+    local ok,learned=pcall(D.learn,s.residual,d.ticket,t,actual)
+    if not ok then s.disabled=true end
+    if not learned then D.cut(s.residual) end
+  end
   return d,actual
 end
 function S.tick(s,t,kmh,g,b,steer,live)
@@ -122,11 +138,16 @@ local function observe(s,t,kmh,g,b,steer,log,model,gear,drive,braking)
   end
   local d,y=S.tick(s,t,kmh,g,b,steer,live)
   if d and log then
-    log(('AD076 ms=%.2f y=%.4f reg=%.4f rls=%.4f mlp=%.4f gru=%.4f live=%s'):format(d.t,y,d.p[1],d.p[2],d.p[3],d.p[4],d.p[5] and ('%.4f'):format(d.p[5]) or '-'))
+    log(('AD076 ms=%.2f y=%.4f reg=%.4f rls=%.4f mlp=%.4f gru=%.4f live=%s linear=%s net=%s'):format(d.t,y,d.p[1],d.p[2],d.p[3],d.p[4],d.p[5] and ('%.4f'):format(d.p[5]) or '-',
+      d.p[6] and ('%.4f'):format(d.p[6]) or '-',d.p[7] and ('%.4f'):format(d.p[7]) or '-'))
   end
   if start then
     local us=math.max(0,(clock()-start)*1e6)
     s.total,s.calls,s.peak=s.total+us,s.calls+1,math.max(s.peak,us)
+    -- Isolated GC spikes are not sustained pressure. Drop only the
+    -- diagnostic path after three consecutive over-budget callbacks.
+    s.slow=us>1000 and (s.slow or 0)+1 or 0
+    if s.slow>=3 then s.failed,s.timeout=true,true end
   end
 end
 function S.frame(s,...)
@@ -136,12 +157,16 @@ local function percentile(t,i)
   local n=0
   for j=0,1000 do
     n=n+(t.hist[i][j] or 0)
-    if n>=.95*(i==5 and t.live or t.n) then return j==1000 and '≥50' or ('%.2f'):format((j+1)/20) end
+    if n>=.95*(i>5 and t.paired or i==5 and t.live or t.n) then return j==1000 and '≥50' or ('%.2f'):format((j+1)/20) end
   end
 end
 function S.report(s,add)
-  if not s or s.failed then add('旁路预测','异常 · 已停用') return end
-  add('旁路预测','冻结 · 不控车')
+  if not s or s.failed then
+    add('旁路预测',s and s.timeout and '超时 · 已停用' or '异常 · 已停用')
+    return
+  end
+  add('旁路预测','仅评估 · 不控车')
+  add('场内残差',s.disabled and '异常 · 停用' or ('已更新 '..s.residual.n))
   add('预测样本 / 断点',s.all.n..' / '..s.cuts)
   if s.calls>0 then add('帧均 / 峰值 μs',('%.1f / %.1f'):format(s.total/s.calls,s.peak)) end
   for k,t in ipairs({s.all,s.power,s.brake,s.turn}) do
@@ -150,6 +175,14 @@ function S.report(s,add)
     if t.live>0 then
       add(name..' 实车回归 N',t.live)
       add(name..' 实车均误 / P95',('%.3f / %s'):format(t.sum[5]/t.live,percentile(t,5)))
+    end
+    if t.paired>0 then
+      add(name..' 残差配对数',t.paired)
+      if t.live~=t.paired then add(name..' 残差对照','样本不齐 · 不验收') end
+      for i=6,7 do
+        add(name..(i==6 and ' 线性残差' or ' 神经残差')..' 均误 / P95',
+          ('%.3f / %s'):format(t.sum[i]/t.paired,percentile(t,i)))
+      end
     end
     if t.n>0 then
       for i,id in ipairs({'局部','RLS','MLP','GRU'}) do

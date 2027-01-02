@@ -1,6 +1,6 @@
 """Verify the local plugin before upgrading or restoring 0.7.6."""
 import argparse
-from package_app import game_path, FILES
+from package_app import game_path, FILES_076 as FILES
 from update_030 import upgrade
 
 

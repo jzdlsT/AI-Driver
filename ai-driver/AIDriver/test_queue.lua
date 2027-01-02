@@ -30,6 +30,7 @@ function Q.new(list,lock,car,track)
   local rank=Q.summary(items).rank
   return {items=items,pos=1,lock=lock,car=car,track=track,phase='run',
     loadComparison=rank[7] and rank[8] and {} or nil,
+    shortComparison=rank[11] and rank[12] and {} or nil,
     coldComparison=rank[9] and rank[10] and {} or nil,
     comparison=rank[2] and rank[7] and {} or nil}
 end
@@ -43,7 +44,8 @@ function Q.condition(q,key,condition,gain,b)
   if q.signature and q.signature~=signature then return '起始条件已变化' end
   if b.spec.paired and q.seed and b.seed~=q.seed then return 'A 快照已变化' end
   q.signature=signature
-  b.loadComparison,b.coldComparison=q.loadComparison,q.coldComparison
+  b.loadComparison=q.loadComparison
+  if b.spec.short then b.coldComparison=q.shortComparison else b.coldComparison=q.coldComparison end
   if b.spec.paired then q.seed,b.comparison=b.seed,q.comparison end
 end
 function Q.park(q,b,archived,lastBrake,position)

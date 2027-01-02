@@ -426,7 +426,9 @@ local function drawer(v,out,p,x,y,w,avail,wide)
     local h=max(44,floor(f*2.46))
     local bw=(w-6)/2
     if v.shadowEnabled~=nil then switch('shadowEnabled','模型旁路 · 只预测',v.shadowEnabled) end
-    if button('compare076',x,y,w,r,'0.7.6 对照  ·  100 圈',f,card,mint) then out.preset={8,7,9,10} end
+    if button('short077',x,y,w,r,'新旧短测  ·  5 + 5 圈',f,card,mint) then out.preset={11,12} end
+    y=y+r+5
+    if button('compare076',x,y,w,r,'0.7.7 对照  ·  100 圈',f,card,mint) then out.preset={8,7,9,10} end
     y=y+r+5
     if button('factors',x,y,bw,r,'记忆拆分 20',f,track,light) then out.preset={8,7} end
     if button('cold076',x+bw+6,y,bw,r,'新旧对照 80',f,track,light) then out.preset={9,10} end

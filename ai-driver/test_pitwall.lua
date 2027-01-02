@@ -47,7 +47,7 @@ for i=1,8 do E.tick(d,false,.1,4) E.tick(d,true,.1,2) end
 assert(reads==before)
 for i=1,150 do E.tick(d,true,.016,4) end
 assert(d.scan.finished and d.scan.n==2 and d.scan.good==1 and d.scan.bad[1].pit=='格式')
-assert(d.scan.total==55 and d.scan.checked==d.scan.total and #d.scan.changed==d.scan.total)
+assert(d.scan.total==56 and d.scan.checked==d.scan.total and #d.scan.changed==d.scan.total)
 ac.INIConfig={load=function(path)
   return {get=function(_,_,key)
     if path:find('custom') and key=='TYRE_WEAR' then return 1 end

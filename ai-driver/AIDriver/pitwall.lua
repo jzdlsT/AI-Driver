@@ -99,8 +99,8 @@ end
 
 -- SHA-256 values for the packaged payload excluding this checksum holder.
 local files={
-  ['manifest.ini']='c8452413c6df7fcd44406716e99fb42ec8df2a6a846f480a01a982c360495868',
-  ['AIDriver.lua']='530db2086fe040293a6e30caa12f940fc40b3ba64c5dd84e8399540887b95031',
+  ['manifest.ini']='f83fd6b2d1710fb9370fa5475f4aad2210160c3fc2e01435e70b3e6d6b7ea198',
+  ['AIDriver.lua']='0c5a7242202b59e1b069a60f1568c77544df3564f4a68b9ea8ce926f160281d0',
   ['driver.lua']='e475e4b8e5529a548d32533f667b77eb174dcb10fadef4744cf0ac6d9d11ca59',
   ['experience.lua']='1b570dd294aef60c764f8d2fdd39d8e010db159934552d702fe1710b62b586f1',
   ['racing_line.lua']='7aec22dd7be7ac09c7f0d0d1f3cd1fdbc5dd2fbd9ada222cb1f9c0572dcf5112',
@@ -117,7 +117,7 @@ local files={
   ['corridor.lua']='75f0d91160e7c188d02caf5380204c12d2439237c70a4dfd2a9aa59623942a98',
   ['response.lua']='d963ad93025876934789e53345c8e046178fa3c4db04ebb68970ae71c6e6b3dc',
   ['dashboard.lua']='b5a2974b65e8c40068339b8c0650d45ea45f944eb9d055dbdc354a2c39d2b196',
-  ['panel.lua']='59656b0867387ff9d8a57da5f12a88815872dfabb3d947b1e9cae57be8d09957',
+  ['panel.lua']='3f5469b3ef3c205ac8411bd18d79dbae4ba101b8799e5f39b80fa52fe683622c',
   ['steering_response.lua']='f7b19f3209d780dbe89433e4d91ee5fbd6775b96992cfa14cb7f3a39f7ef0614',
   ['action_trace.lua']='492ac5446cfd6d82e6c9da5e1cc2b110b4c07ee9ee17ff1ed60564045ef43b0a',
   ['interval.lua']='633090f09bf0062bb4b42b92e56236cdd8de7f06089d24e37cab206d94fd91e8',
@@ -135,7 +135,7 @@ local files={
   ['axle_response.lua']='0609ea84056ce221564fa4f778113f7ae5588a9766e8e53c0a11a903231b711d',
   ['repeatability.lua']='5800c1e8abd43d0c86921466760723060ccc665c514b18ea6ef5d2772ce320f9',
   ['lap_clock.lua']='82eaa98cfe8b72a68b23d7b6a813792016110918d21b6a138c0798e8106d028c',
-  ['practice.lua']='31e5f62591f1afb45eed079f11e0c72fea482f71c51ad675795becbedb56f2be',
+  ['practice.lua']='f87ac0dbe2a8a42b4076280cbff6c65d07a2f40c9571c399ec65e730c8d1ca72',
   ['pedal_search.lua']='21717e33774ffaade70733974179935b2ace532ec94932d288012cc436152a1f',
   ['line_search.lua']='51105bf84416b5e25bb59b6931bccd3998eb52d5a2e4560982b40988b8f70e08',
   ['lift_test.lua']='4ef2b4e20878f75c618f352e4d33dc822a98560d16c045d202dc9eb87e5f8165',
@@ -143,17 +143,18 @@ local files={
   ['pedal_trace.lua']='ab51e0609dfc64feec3ee293149b5c7468bf94693127d2273d63ee65d3e7e19e',
   ['course.lua']='09b5eb34c61fbb8593b78142dd3f41bb7ad6e7cc68c6c3d9fb4bcb65c42d37d3',
   ['group_search.lua']='7c305182e12fdbaa5a08b8dd5491c4a4849f7cb62e7b8a63366ff7a203cf5e86',
-  ['benchmark.lua']='0f7b464915892dadb98b9abb41cdefbbe2447833422a0c5c647cf4b223e9af1a',
+  ['benchmark.lua']='4022420bf96d0f29c37de03758754a3789517f90db3ec5882b8a5bc37e122434',
   ['axle_budget.lua']='07159de8b1f2ea38d0b2194170443cc5640ce96a9124fb97eb5a84f9aab3ba72',
   ['tyre_state.lua']='166f957a3a81a92d4522824064ad8adef513e635974208bcf3ac0c090d48eab3',
-  ['protocol.lua']='97114b78024663bcc665d7230f8c94d9cdac6d6d65da3ff4df41ed7a3c01b4dd',
+  ['protocol.lua']='18085327cafd67247f295f3c7c2ef164279ef20171ae847baca0a1fdb284a364',
   ['telemetry.lua']='544511404e61bc322e0eb5a6417bfa9515b5c78f63256f25184e131b1f3f52c7',
   ['wear_lab.lua']='9d88a2ce2d96b89cf4022f7d03ca927251b742df2e331996459a0751a7a2550b',
-  ['test_queue.lua']='db5aae27688e3d50cc24875f2af1cba5c258ee30f3d60ac726bd8649b9c710bb',
+  ['test_queue.lua']='95a83d12f9134af50e01877cbb303d38ef4a287d83585b54c97da33a25c53a7d',
   ['practice_memory.lua']='a1dccc460be1afc935d0e31880a44e8a51155071670f6a5dc109f189f58e07f2',
-  ['adaptive.lua']='7cb23e3303be28c64df6c0783cb6c0df35ea5376eec9b096b38fc96a25e3c7b4',
-  ['shadow.lua']='96bc3bb1ec5b86b5d2aba6ba51fa00b4b51fc762b217867b622665b850dc64f1',
+  ['adaptive.lua']='25b147e0af9d2260bdbdfac5f7e8a31472965ab8a80f99d1ea3ae1e50bcc29a4',
+  ['shadow.lua']='bbd2402c7586f4d81cd5f68c626b5c097983d190ebc400ce42d218bd24e628a4',
   ['shadow_weights.lua']='8738dfd147f17641e8f413f8497dec159038a5176ae91c9ef50a7f07c63efc2f',
+  ['residual.lua']='d182bed3fbe00b16f737d4badc1023ac029f375659113b6eb8265ec283fc0cd5',
 }
 local function matches(path,expected)
   local raw=io.load(path)

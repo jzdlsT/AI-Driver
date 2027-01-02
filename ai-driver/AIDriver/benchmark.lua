@@ -1,6 +1,6 @@
 -- A test has fresh in-memory learning state. Reports never feed the driver.
 local Protocol=require('./protocol')
-local B={version='0.7.6.1',budget=30}
+local B={version='0.7.7',budget=30}
 local function clock(ms)
   if not ms then return '—' end
   ms=math.floor(ms+.5)
@@ -14,6 +14,7 @@ local function report(b)
   if b.endReason then add('结束原因',b.endReason) end
   if b.spec then
     add('测试方案',b.spec.name)
+    add('探索器',b.spec.fixed and '冻结' or b.spec.candidate and '连段试探' or '原版')
     add('胎损',b.wear.failed and '锁定失效' or b.wear.label)
     if b.wear.active then add('里程写入次数',b.wear.count) end
     if b.seed then add('车辆快照','#'..b.seed) end
@@ -30,7 +31,6 @@ local function report(b)
     if b.spec.id=='B1' and b.vsB then add('R − B1 前五',delta(b.vsB)) end
     if b.vsLoad then add('R − L 前五',delta(b.vsLoad)) end
     if b.spec.cold then
-      add('探索器',b.spec.legacy and '原版' or '自适应')
       if b.n>=5 then
         local first=0
         for j=1,5 do if b.clean[j] then first=first+b.clean[j] else first=nil break end end
@@ -38,9 +38,11 @@ local function report(b)
       end
       if b.coldComparison and b.coldComparison.O and b.coldComparison.N then
         add('新 − 旧前五',delta(b.coldFirst))
-        add('新 − 旧末五',delta(b.coldLast))
-        add('旧末五基准',clock(b.target))
-        add('达标圈 旧 / 新',b.reached or '缺可比圈')
+        if not b.spec.short then
+          add('新 − 旧末五',delta(b.coldLast))
+          add('旧末五基准',clock(b.target))
+          add('达标圈 旧 / 新',b.reached or '缺可比圈')
+        end
       end
     end
     if b.outcome then add('快照状态',b.outcome) end

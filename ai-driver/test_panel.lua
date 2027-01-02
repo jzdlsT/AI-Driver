@@ -426,10 +426,11 @@ car.isInPit,car.position,car.look=true,{x=1,y=0,z=1},{x=1,z=0}
 local function complete(offset)
   local done=report.n
   if report.spec.cold and done==0 then
-    assert(report.explore and report.explore.adaptive==(not report.spec.legacy))
+    assert(report.explore and report.explore.adaptive==(report.spec.candidate==true))
     assert(report.dash.model.n==0)
     report.dash.model.n=20
   elseif report.spec.id=='A' then
+    assert(not report.explore.adaptive)
     report.dash.model.n=20
     local c=report.practice.cells[0]
     c.base,c.value,c.visits,c.pending=1.25,1.65,2,true
@@ -895,3 +896,18 @@ game.isPaused,game.isLive=false,true
 advance()
 assert(last.state=='中断' and last.serial==stopped)
 print('PASS pause plus CSP hide, O 21 retained, redraw, parked continuation to N and actual close')
+
+interact('tab_benchmark')
+interact('short077')
+interact()
+assert(labels['开始 2 项 · 10 圈'])
+interact('bench_start')
+assert(report.spec.id=='O5' and report.budget==5)
+game.isWindowForeground=false
+complete()
+advance()
+assert(report.spec.id=='N5' and report.budget==5)
+complete(-200)
+advance()
+assert(report.coldFirst==-200 and not report.coldLast and not report.reached and last.state=='完成')
+print('PASS 5+5 one-click regression, no extrapolated late score')
